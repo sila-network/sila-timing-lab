@@ -70,6 +70,7 @@ jobs:
           body = "\n".join(l[1:] for l in p[i:].splitlines() if l.startswith("+"))
           open("secp256k1/bimodal_orig_test.go", "w").write('package secp256k1\n\nimport (\n\t"math"\n\t"math/rand"\n\t"testing"\n)\n\n' + body + "\n")
           PY
+          set -o pipefail  # the exit status must be go test's, not tee's
           if go test -count=1 -run 'TestTimingDetectorBimodalNull' -v ./secp256k1 | tee orig.txt; then echo "::error::official crop unexpectedly passed"; exit 1; fi
           grep 'false positive' orig.txt
           rm secp256k1/bimodal_orig_test.go
