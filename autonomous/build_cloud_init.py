@@ -76,7 +76,7 @@ def build(pubkey, lab_sha, ssh_pubkey):
         "ssh_authorized_keys:",
         f"  - {ssh_pubkey}",
         "package_update: true",
-        "packages: [openssh-server, git, curl, ca-certificates, util-linux, caddy, python3-cryptography, nftables]",
+        "packages: [openssh-server, git, curl, ca-certificates, util-linux, caddy, python3-cryptography, nftables, msr-tools]",
         "write_files:",
         "  - path: /opt/sila-s8/collector.pub",
         "    permissions: \"0644\"",

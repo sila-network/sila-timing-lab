@@ -149,6 +149,58 @@ phase "phase 2: runtime CPU isolation"
 	echo "isolated CPUs: $(cat "$SYS/devices/system/cpu/isolated" 2>/dev/null || echo unknown) (boot-time isolcpus not used)"
 } >>"$OUT/machine.txt" 2>&1
 
+# AMD Core Performance Boost (cpuinfo flag "cpb"): the official script can
+# disable turbo only through intel_pstate/no_turbo or cpufreq/boost, which
+# amd-pstate does not offer; the first Vultr run (2026-11-26) was NOISY with
+# boost active (max 5484 MHz). Disable it in hardware (HWCR MSR 0xC0010015
+# bit 25, CpbDis) on every online CPU, at runtime only (a reboot undoes it),
+# and VERIFY from the APERF/MPERF counters that CPU $CPU, fully busy, runs
+# at <= 1.02 x nominal. If that cannot be shown, stop before measuring.
+if grep -qw cpb "$PROC/cpuinfo" 2>/dev/null; then
+	phase "phase 2: AMD boost control"
+	modprobe msr 2>/dev/null
+	command -v rdmsr >/dev/null && command -v wrmsr >/dev/null || fail "AMD boost control needs msr-tools (rdmsr/wrmsr)"
+	pol=$SYS/devices/system/cpu/cpu$CPU/cpufreq
+	nom=$(cat "$pol/amd_pstate_nominal_freq" 2>/dev/null || cat "$pol/base_frequency" 2>/dev/null || echo 0)
+	[ "$nom" -gt 0 ] 2>/dev/null || fail "AMD nominal frequency unknown; boost cannot be verified"
+	hwcr_dis() { echo $(((0x$(rdmsr -p "$CPU" 0xc0010015) >> 25) & 1)); }
+	amd_sample() { # "<effective/nominal>/<busy fraction>" of CPU $CPU under a busy loop, 0.5 s
+		taskset -c "$CPU" sh -c 'while :; do :; done' &
+		local p=$! t0 a0 m0 t1 a1 m1
+		sleep 0.3
+		t0=$(date +%s%N); a0=$(rdmsr -p "$CPU" -u 0xE8); m0=$(rdmsr -p "$CPU" -u 0xE7)
+		sleep 0.5
+		t1=$(date +%s%N); a1=$(rdmsr -p "$CPU" -u 0xE8); m1=$(rdmsr -p "$CPU" -u 0xE7)
+		kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+		python3 -c "print(f'{($a1-$a0)/max($m1-$m0,1):.3f}/{($m1-$m0)/max(($t1-$t0)*$nom/1e6,1):.2f}')"
+	}
+	k10() { for h in "$SYS"/class/hwmon/hwmon*; do [ "$(cat "$h/name" 2>/dev/null)" = k10temp ] && echo "$(($(cat "$h/temp1_input") / 1000)) C"; done; }
+	{
+		echo "AMD boost before: driver $(cat "$pol/scaling_driver" 2>/dev/null), nominal $nom kHz, max $(cat "$pol/cpuinfo_max_freq" 2>/dev/null) kHz, CpbDis=$(hwcr_dis), Tctl $(k10)"
+		echo "AMD effective/nominal / busy before (3 samples): $(for i in 1 2 3; do amd_sample; done | tr '\n' ' ')"
+	} >>"$OUT/machine.txt" 2>&1
+	for d in "$SYS"/devices/system/cpu/cpu[0-9]*; do
+		c=${d##*cpu}
+		[ -e "$d/online" ] && [ "$(cat "$d/online")" != 1 ] && continue
+		v=$(rdmsr -p "$c" 0xc0010015 2>/dev/null) && wrmsr -p "$c" 0xc0010015 $((0x$v | (1 << 25))) 2>>"$OUT/machine.txt"
+	done
+	[ -w "$SYS/devices/system/cpu/cpufreq/boost" ] && echo 0 >"$SYS/devices/system/cpu/cpufreq/boost"
+	echo "$nom" >"$pol/scaling_max_freq" 2>/dev/null
+	echo "$nom" >"$pol/scaling_min_freq" 2>/dev/null
+	samples=$(for i in 1 2 3 4 5 6 7 8 9 10; do amd_sample; done | tr '\n' ' ')
+	{
+		echo "AMD boost after: CpbDis=$(hwcr_dis), scaling min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz, Tctl $(k10)"
+		echo "AMD effective/nominal / busy after (10 samples): $samples"
+	} >>"$OUT/machine.txt" 2>&1
+	[ "$(hwcr_dis)" = 1 ] || fail "AMD boost still enabled (CpbDis not set)"
+	python3 -c "
+import sys
+s=[tuple(map(float,x.split('/'))) for x in sys.argv[1:]]
+sys.exit(0 if len(s)==10 and all(b>=0.9 for _,b in s) and max(r for r,_ in s)<=1.02 else 1)" $samples ||
+		fail "AMD boost still active or not verifiable on CPU $CPU ($samples)"
+	echo "AMD boost: disabled and verified (effective <= 1.02 x nominal on CPU $CPU, runtime only)" >>"$OUT/machine.txt"
+fi
+
 # ---------------------------------------------------------------- measuring
 if [ -e "$STATE/measuring" ]; then
 	keep=$STATE/interrupted/$(date -u +%Y%m%dT%H%M%SZ)

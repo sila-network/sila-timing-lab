@@ -55,7 +55,9 @@ PASS_OUT = "".join(
 REAL_GO = os.environ.get("S8_REAL_GO") == "1"  # real Go download, checksum and go list
 
 
-def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True):
+def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=None):
+    """amd: None (no cpb flag) or the effective/nominal ratio the fake MSRs report
+    once CpbDis is set ("stuck" = writes to HWCR have no effect; "nomsr" = no msr-tools)."""
     t = tempfile.mkdtemp()
     b, st, sysd, proc, log = (os.path.join(t, n) for n in ("bin", "state", "sys", "proc", "calls.log"))
     home = os.path.join(t, "home")
@@ -77,6 +79,17 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True):
         os.makedirs(os.path.join(proc, "irq", str(irq)))
         open(os.path.join(proc, "irq", str(irq), "smp_affinity_list"), "w").write("0-5\n")
     open(os.path.join(proc, "cmdline"), "w").write("BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro\n")
+    if amd is not None:
+        open(os.path.join(proc, "cpuinfo"), "w").write("flags\t\t: fpu tsc constant_tsc aperfmperf cpb hw_pstate\n")
+        pol = os.path.join(cpu, "cpu2", "cpufreq")
+        os.makedirs(pol)
+        for n, v in (("amd_pstate_nominal_freq", "3900000"), ("cpuinfo_max_freq", "5484000"), ("scaling_driver", "amd-pstate-epp"),
+                     ("scaling_min_freq", "600000"), ("scaling_max_freq", "5484000")):
+            open(os.path.join(pol, n), "w").write(v + "\n")
+        hw = os.path.join(sysd, "class", "hwmon", "hwmon0")
+        os.makedirs(hw)
+        open(os.path.join(hw, "name"), "w").write("k10temp\n")
+        open(os.path.join(hw, "temp1_input"), "w").write("61250\n")
     L = f'echo "$(basename "$0") $*" >>{log}\n'
     sh(f"{b}/systemd-detect-virt", f"{L}echo {virt}\n")
     sh(f"{b}/id", f'case "$1" in -u) echo 0;; -un) echo root;; *) /usr/bin/id "$@";; esac\n')
@@ -84,6 +97,22 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True):
     sh(f"{b}/ss", "echo 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*'\n" if ssh else "exit 0\n")
     sh(f"{b}/nft", ("echo '    tcp dport { 22, 80, 443 } accept'\n" if fw else "echo '    tcp dport { 80, 443 } accept'\n"))
     sh(f"{b}/systemctl", L)
+    hwcr = os.path.join(t, "hwcr")
+    open(hwcr, "w").write("1000011\n")  # CpbDis (bit 25) clear
+    if amd not in (None, "nomsr"):
+        boosted = "1.380"
+        after = boosted if amd == "stuck" else str(amd)
+        sh(f"{b}/rdmsr", f"""{L}c=$4; [ "$3" = -u ] || c=$3
+case "$c" in
+0xc0010015) cat {hwcr};;
+0xE7|0xE8) m=$(( $(date +%s%N) * 3900000 / 1000000 ))
+  dis=$(( (0x$(cat {hwcr}) >> 25) & 1 ))
+  if [ "$c" = 0xE7 ]; then echo $m; else python3 -c "print(int($m*($( [ $dis = 1 ] && echo {after} || echo {boosted} ))))"; fi;;
+esac
+""")
+        sh(f"{b}/wrmsr", f"""{L}[ "{amd}" = stuck ] && exit 0; printf '%x\\n' "$4" >{hwcr}\n""")
+    sh(f"{b}/modprobe", L)
+    sh(f"{b}/taskset", 'shift 2; exec "$@"\n')
     sh(f"{b}/sshd", f'echo "passwordauthentication {pw}"; echo "kbdinteractiveauthentication no"; echo "pubkeyauthentication yes"; echo "permitrootlogin without-password"\n')
     if not REAL_GO:
         sh(f"{b}/curl", f"""{L}out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
@@ -198,6 +227,28 @@ expect("resume: interruption announced, partial output set aside", ("resuming: t
        any("partial line" in read(t, "state", "interrupted", d, "timing.txt") for d in os.listdir(os.path.join(t, "state", "interrupted")))), (True, True))
 expect("resume: partial output never in the result", "partial line" in read(t, "state", "out", "timing.txt"), False)
 expect("resume: completes with done: PASS (attempt 2)", (p.returncode, last(t), "measuring (attempt 2 of 3)" in st), (0, "done: PASS", True))
+
+# AMD Core Performance Boost (cpb flag): disabled in hardware and verified, or stop.
+t, env = world(amd=1.0)
+p = run(env)
+m = read(t, "state", "out", "machine.txt")
+expect("AMD: CpbDis set on CPUs, verified 1.0 x nominal -> measurement runs, done: PASS",
+       (p.returncode, last(t), "AMD boost: disabled and verified" in m, "wrmsr -p 2 0xc0010015" in calls(t)), (0, "done: PASS", True, True))
+expect("AMD: before/after evidence recorded (driver, nominal, max, ratio, Tctl)",
+       ("AMD boost before: driver amd-pstate-epp, nominal 3900000 kHz, max 5484000 kHz, CpbDis=0, Tctl 61 C" in m,
+        "AMD boost after: CpbDis=1" in m), (True, True))
+st = read(t, "state", "status")
+expect("AMD: boost control after phase 1 ok, before measuring",
+       st.index("phase 1: ok") < st.index("phase 2: AMD boost control") < st.index("measuring"), True)
+for name, amd, msg in [("HWCR write has no effect", "stuck", "AMD boost still enabled (CpbDis not set)"),
+                       ("CpbDis set but CPU still above nominal", 1.2, "AMD boost still active or not verifiable"),
+                       ("no msr-tools", "nomsr", "AMD boost control needs msr-tools")]:
+    t, env = world(amd=amd)
+    if amd == "nomsr":
+        env["PATH"] = env["PATH"]  # rdmsr/wrmsr absent from the stand-ins and the system
+    p = run(env)
+    expect(f"AMD: {name} -> failed before measuring, never a pass",
+           (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
 
 # Bounded: a third interruption ends the run as failed.
 t, env = world()
