@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Ibrahim
+#
+# S-8 NOISY diagnosis on free GitHub-hosted runners (amd64 and arm64). It
+# never counts for S-8 (shared virtual machines) and changes nothing in
+# SILA: diag/diag_timing_test.go is copied next to the official
+# secp256k1/timing_test.go of the approved commit, which stays unmodified,
+# and measures the official statistic and the pooled-threshold (dudect)
+# statistic on the SAME samples, including A/A and timer-only comparisons.
+# diag/simulate_crop.py runs the reproducible statistical simulation.
+name: S-8 diagnosis (NOISY)
+
+on:
+  push:
+    branches: [dev/s8-diag]
+    paths: [diag/**, .github/workflows/s8-diag.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SILA_SHA: 75939d59602318e8eb3561b150cf0944035a03b5
+  GO_VERSION: go1.25.14
+
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet --user numpy==2.2.6
+      - name: Simulation, 200,000 samples per measurement
+        run: python3 -I diag/simulate_crop.py --trials 100 --samples 200000 --json sim-200k.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Simulation, 1,000,000 samples (official size)
+        run: python3 -I diag/simulate_crop.py --trials 40 --samples 1000000 --only unimodal,bimodal-50,bimodal-25 --json sim-1m.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulation
+          path: sim-*.json
+
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        op: ["timer only", "masked inverse", "masked k·G", "Sign", "PublicKey"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Go (checksum-verified) and SILA at the approved commit (unmodified)
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64; sum=a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712 ;;
+            aarch64) arch=arm64; sum=9bf234ea70ffec9347fdf6b22ce4add51717d3386a38a441e8c8743fceb5eaee ;;
+          esac
+          f=$GO_VERSION.linux-$arch.tar.gz
+          curl -fsSL -o "$f" "https://go.dev/dl/$f"
+          [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$sum" ]
+          tar -C "$RUNNER_TEMP" -xzf "$f"
+          echo "$RUNNER_TEMP/go/bin" >>"$GITHUB_PATH"
+          git init -q "$RUNNER_TEMP/sila"
+          git -C "$RUNNER_TEMP/sila" fetch -q --depth 1 https://github.com/sila-network/sila-core-primitives.git "$SILA_SHA"
+          git -C "$RUNNER_TEMP/sila" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          [ "$(git -C "$RUNNER_TEMP/sila" rev-parse HEAD)" = "$SILA_SHA" ]
+          [ -z "$(git -C "$RUNNER_TEMP/sila" status --porcelain)" ]
+          sha256sum "$RUNNER_TEMP/sila/secp256k1/timing_test.go"
+          cp diag/diag_timing_test.go "$RUNNER_TEMP/sila/secp256k1/"
+      - name: Machine
+        run: |
+          lscpu | grep -E 'Architecture|Model name|^CPU\(s\)|Thread|Hypervisor' || true
+          echo "virt: $(systemd-detect-virt || true)"
+          echo "clocksource: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null)"
+      - name: Diagnostic measurement (${{ matrix.op }})
+        working-directory: ${{ runner.temp }}/sila
+        env:
+          SILA_DIAG: "1"
+          SILA_DIAG_SAMPLES: "200000"
+          SILA_DIAG_REPS: "10"
+          SILA_DIAG_OPS: ${{ matrix.op }}
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          out="$GITHUB_WORKSPACE/diag-$(uname -m)-$(echo "${{ matrix.op }}" | tr -c 'A-Za-z0-9\n' '_').jsonl"
+          SILA_DIAG_OUT="$out" taskset -c 1 go test -count=1 -timeout 85m -run TestDiagTiming -v ./secp256k1 | grep -E 'diag_timing|^(ok|FAIL|---)'
+          wc -l "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diag-${{ matrix.runner }}-${{ strategy.job-index }}
+          path: diag-*.jsonl
+
+  analyze:
+    needs: [measure, simulate]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Summary (official vs pooled statistic on the same samples)
+        run: |
+          args=""
+          for f in art/diag-*/*.jsonl; do
+            m=$(basename "$f" | cut -d- -f2)
+            args="$args $m=$f"
+          done
+          python3 -I diag/analyze.py $args --md summary.md
+          cat summary.md >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summary
+          path: summary.md*
