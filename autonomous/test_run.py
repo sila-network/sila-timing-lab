@@ -55,7 +55,7 @@ PASS_OUT = "".join(
 REAL_GO = os.environ.get("S8_REAL_GO") == "1"  # real Go download, checksum and go list
 
 
-def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=None):
+def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=None, nominal=True):
     """amd: None (no cpb flag) or the effective/nominal ratio the fake MSRs report
     once CpbDis is set ("stuck" = writes to HWCR have no effect; "nomsr" = no msr-tools)."""
     t = tempfile.mkdtemp()
@@ -85,6 +85,8 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
         os.makedirs(pol)
         for n, v in (("amd_pstate_nominal_freq", "3900000"), ("cpuinfo_max_freq", "5484000"), ("scaling_driver", "amd-pstate-epp"),
                      ("scaling_min_freq", "600000"), ("scaling_max_freq", "5484000")):
+            if n == "amd_pstate_nominal_freq" and not nominal:
+                continue
             open(os.path.join(pol, n), "w").write(v + "\n")
         hw = os.path.join(sysd, "class", "hwmon", "hwmon0")
         os.makedirs(hw)
@@ -105,9 +107,12 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
         sh(f"{b}/rdmsr", f"""{L}c=$4; [ "$3" = -u ] || c=$3
 case "$c" in
 0xc0010015) cat {hwcr};;
-0xE7|0xE8) m=$(( $(date +%s%N) * 3900000 / 1000000 ))
+0x10|0xE7|0xE8) clk={hwcr}.clk; [ -f "$clk" ] || echo 0 >"$clk"
+  # deterministic counters: each TSC read starts a new 0.5 s window at 3.9 GHz
+  [ "$c" = 0x10 ] && echo $(( $(cat "$clk") + 1950000000 )) >"$clk"
+  m=$(cat "$clk")
   dis=$(( (0x$(cat {hwcr}) >> 25) & 1 ))
-  if [ "$c" = 0xE7 ]; then echo $m; else python3 -c "print(int($m*($( [ $dis = 1 ] && echo {after} || echo {boosted} ))))"; fi;;
+  if [ "$c" = 0xE7 ] || [ "$c" = 0x10 ]; then echo $m; else python3 -c "print(int($m*($( [ $dis = 1 ] && echo {after} || echo {boosted} ))))"; fi;;
 esac
 """)
         sh(f"{b}/wrmsr", f"""{L}[ "{amd}" = stuck ] && exit 0; printf '%x\\n' "$4" >{hwcr}\n""")
@@ -240,6 +245,12 @@ expect("AMD: before/after evidence recorded (driver, nominal, max, ratio, Tctl)"
 st = read(t, "state", "status")
 expect("AMD: boost control after phase 1 ok, before measuring",
        st.index("phase 1: ok") < st.index("phase 2: AMD boost control") < st.index("measuring"), True)
+# Regression (Vultr 2026-11-26, run 2): no nominal-frequency file in sysfs
+t, env = world(amd=1.0, nominal=False)
+p = run(env)
+m = read(t, "state", "out", "machine.txt")
+expect("AMD without a sysfs nominal file: verified from TSC/MPERF/APERF, measurement runs",
+       (p.returncode, last(t), "nominal unknown kHz" in m, "AMD boost: disabled and verified" in m), (0, "done: PASS", True, True))
 for name, amd, msg in [("HWCR write has no effect", "stuck", "AMD boost still enabled (CpbDis not set)"),
                        ("CpbDis set but CPU still above nominal", 1.2, "AMD boost still active or not verifiable"),
                        ("no msr-tools", "nomsr", "AMD boost control needs msr-tools")]:

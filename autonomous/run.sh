@@ -161,18 +161,21 @@ if grep -qw cpb "$PROC/cpuinfo" 2>/dev/null; then
 	modprobe msr 2>/dev/null
 	command -v rdmsr >/dev/null && command -v wrmsr >/dev/null || fail "AMD boost control needs msr-tools (rdmsr/wrmsr)"
 	pol=$SYS/devices/system/cpu/cpu$CPU/cpufreq
-	nom=$(cat "$pol/amd_pstate_nominal_freq" 2>/dev/null || cat "$pol/base_frequency" 2>/dev/null || echo 0)
-	[ "$nom" -gt 0 ] 2>/dev/null || fail "AMD nominal frequency unknown; boost cannot be verified"
+	# Nominal from sysfs is informational only (not every kernel/driver has
+	# it; the 2026-11-26 Vultr kernel did not): the check below needs none.
+	nom=$(cat "$pol/amd_pstate_nominal_freq" 2>/dev/null || cat "$pol/base_frequency" 2>/dev/null || echo unknown)
 	hwcr_dis() { echo $(((0x$(rdmsr -p "$CPU" 0xc0010015) >> 25) & 1)); }
-	amd_sample() { # "<effective/nominal>/<busy fraction>" of CPU $CPU under a busy loop, 0.5 s
+	amd_sample() { # "<APERF/MPERF>/<MPERF/TSC>" of CPU $CPU under a busy loop, 0.5 s:
+		# effective/nominal frequency, and the busy fraction (MPERF and the
+		# invariant TSC both count at the nominal P0 rate; MPERF only in C0)
 		taskset -c "$CPU" sh -c 'while :; do :; done' &
 		local p=$! t0 a0 m0 t1 a1 m1
 		sleep 0.3
-		t0=$(date +%s%N); a0=$(rdmsr -p "$CPU" -u 0xE8); m0=$(rdmsr -p "$CPU" -u 0xE7)
+		t0=$(rdmsr -p "$CPU" -u 0x10); a0=$(rdmsr -p "$CPU" -u 0xE8); m0=$(rdmsr -p "$CPU" -u 0xE7)
 		sleep 0.5
-		t1=$(date +%s%N); a1=$(rdmsr -p "$CPU" -u 0xE8); m1=$(rdmsr -p "$CPU" -u 0xE7)
+		t1=$(rdmsr -p "$CPU" -u 0x10); a1=$(rdmsr -p "$CPU" -u 0xE8); m1=$(rdmsr -p "$CPU" -u 0xE7)
 		kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
-		python3 -c "print(f'{($a1-$a0)/max($m1-$m0,1):.3f}/{($m1-$m0)/max(($t1-$t0)*$nom/1e6,1):.2f}')"
+		python3 -c "print(f'{($a1-$a0)/max($m1-$m0,1):.3f}/{($m1-$m0)/max($t1-$t0,1):.2f}')"
 	}
 	k10() { for h in "$SYS"/class/hwmon/hwmon*; do [ "$(cat "$h/name" 2>/dev/null)" = k10temp ] && echo "$(($(cat "$h/temp1_input") / 1000)) C"; done; }
 	{
@@ -185,8 +188,10 @@ if grep -qw cpb "$PROC/cpuinfo" 2>/dev/null; then
 		v=$(rdmsr -p "$c" 0xc0010015 2>/dev/null) && wrmsr -p "$c" 0xc0010015 $((0x$v | (1 << 25))) 2>>"$OUT/machine.txt"
 	done
 	[ -w "$SYS/devices/system/cpu/cpufreq/boost" ] && echo 0 >"$SYS/devices/system/cpu/cpufreq/boost"
-	echo "$nom" >"$pol/scaling_max_freq" 2>/dev/null
-	echo "$nom" >"$pol/scaling_min_freq" 2>/dev/null
+	if [ "$nom" != unknown ]; then
+		echo "$nom" >"$pol/scaling_max_freq" 2>/dev/null
+		echo "$nom" >"$pol/scaling_min_freq" 2>/dev/null
+	fi
 	samples=$(for i in 1 2 3 4 5 6 7 8 9 10; do amd_sample; done | tr '\n' ' ')
 	{
 		echo "AMD boost after: CpbDis=$(hwcr_dis), scaling min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz, Tctl $(k10)"
