@@ -103,8 +103,9 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
     open(hwcr, "w").write("1000011\n")  # CpbDis (bit 25) clear
     if amd not in (None, "nomsr"):
         boosted = "1.380"
-        after = boosted if amd == "stuck" else str(amd)
-        sh(f"{b}/rdmsr", f"""{L}c=$4; [ "$3" = -u ] || c=$3
+        after = boosted if amd in ("stuck", "wrdeny", "rddeny") else str(amd)
+        rd_deny = 'echo "rdmsr: pread: Operation not permitted" >&2; exit 4\n' if amd == "rddeny" else ""
+        sh(f"{b}/rdmsr", f"""{L}{rd_deny}c=$4; [ "$3" = -u ] || c=$3
 case "$c" in
 0xc0010015) cat {hwcr};;
 0x10|0xE7|0xE8) clk={hwcr}.clk; [ -f "$clk" ] || echo 0 >"$clk"
@@ -115,7 +116,9 @@ case "$c" in
   if [ "$c" = 0xE7 ] || [ "$c" = 0x10 ]; then echo $m; else python3 -c "print(int($m*($( [ $dis = 1 ] && echo {after} || echo {boosted} ))))"; fi;;
 esac
 """)
-        sh(f"{b}/wrmsr", f"""{L}[ "{amd}" = stuck ] && exit 0; printf '%x\\n' "$4" >{hwcr}\n""")
+        sh(f"{b}/wrmsr", f"""{L}[ "{amd}" = stuck ] && exit 0
+[ "{amd}" = wrdeny ] && {{ echo "wrmsr: pwrite: Operation not permitted" >&2; exit 4; }}
+printf '%x\\n' "$4" >{hwcr}\n""")
     sh(f"{b}/modprobe", L)
     sh(f"{b}/taskset", 'shift 2; exec "$@"\n')
     sh(f"{b}/sshd", f'echo "passwordauthentication {pw}"; echo "kbdinteractiveauthentication no"; echo "pubkeyauthentication yes"; echo "permitrootlogin without-password"\n')
@@ -253,7 +256,9 @@ expect("AMD without a sysfs nominal file: verified from TSC/MPERF/APERF, measure
        (p.returncode, last(t), "nominal unknown kHz" in m, "AMD boost: disabled and verified" in m), (0, "done: PASS", True, True))
 for name, amd, msg in [("HWCR write has no effect", "stuck", "AMD boost still enabled (CpbDis not set)"),
                        ("CpbDis set but CPU still above nominal", 1.2, "AMD boost still active or not verifiable"),
-                       ("no msr-tools", "nomsr", "AMD boost control needs msr-tools")]:
+                       ("no msr-tools", "nomsr", "AMD boost control needs msr-tools"),
+                       ("MSR write refused by the kernel (lockdown)", "wrdeny", "AMD boost still enabled (CpbDis not set)"),
+                       ("MSR read refused by the kernel", "rddeny", "AMD boost still enabled (CpbDis not set)")]:
     t, env = world(amd=amd)
     if amd == "nomsr":
         env["PATH"] = env["PATH"]  # rdmsr/wrmsr absent from the stand-ins and the system
