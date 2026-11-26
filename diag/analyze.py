@@ -100,7 +100,8 @@ def main(argv):
     print(text)
     if md:
         open(md, "w").write(text + "\n")
-    json.dump(allrows, open((md or "summary") + ".json", "w"), indent=1)
+    if md:
+        json.dump(allrows, open(md + ".json", "w"), indent=1)
 
 
 if __name__ == "__main__":
