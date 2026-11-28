@@ -1,0 +1,2 @@
+DIAGNOSTIC ONLY (not S-8 evidence): lab diag test in a copy of SILA afea896d80544fa3a38fecb85b37683d434a2bb1, CPU 2, N=1000000 R=5
+ecbc3f236662e0c52c367bc249fc262064a8f94c22f22270ae6f69adb8506095  /opt/sila-s8/diag_test.go
