@@ -1,0 +1,1 @@
+command: ./scripts/timing_dedicated.sh 1000000 10 2 (as root, autonomous, attempt 1)
