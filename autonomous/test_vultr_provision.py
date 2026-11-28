@@ -41,6 +41,10 @@ class Mock(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
             return
         if p.startswith("/bare-metals/"):
+            if st.get("get_seq"):  # scripted GET answers for the delete tests
+                code = st["get_seq"].pop(0)
+                st["servers"] = [{"id": p.split("/")[2]}] if code == 200 else []
+                return self.send(code, {"bare_metal": {"id": p.split("/")[2]}} if code == 200 else {"error": "not found"})
             return self.send(200, {"bare_metal": st["server"]}) if st["server"] else self.send(404, {"error": "not found"})
         if p.startswith("/plans-metal"):
             return self.send(200, {"plans_metal": [{"id": "vbm-6c-32gb-amd", "cpu_model": "EPYC 4245P", "hourly_cost": 0.41,
@@ -185,6 +189,19 @@ expect("check: server gone -> exit 4", chk()[0], 4)
 p = subprocess.run([sys.executable, "-I", os.path.join(here, "vultr_provision.py"), "quote"],
                    env={**os.environ, "S8_HEALTH_URL": "http://attacker.example/{ip}"}, capture_output=True, text=True)
 expect("foreign S8_HEALTH_URL refused", (p.returncode != 0, "refusing S8_HEALTH_URL" in p.stdout + p.stderr), (True, True))
+# delete: one 404 is not enough (Vultr listed a deleted server again, 2026-11-28)
+def dele(seq):
+    st["get_seq"] = list(seq); st["deletes"].clear(); st["servers"] = []
+    p = subprocess.run([sys.executable, "-I", os.path.join(here, "vultr_provision.py"), "delete", "d1"],
+                       env={**os.environ, "VULTR_API_URL": URL, "VULTR_API_KEY": "vk", "SILA_VULTR_POLL_SECONDS": "0"}, capture_output=True, text=True)
+    st["get_seq"] = []
+    return p.returncode, p.stdout + p.stderr
+rc, out = dele([404] * 5)
+expect("delete: 5 consecutive 404s, not listed -> deleted", (rc, "5 consecutive" in out, st["deletes"]), (0, True, ["/bare-metals/d1"]))
+rc, out = dele([404, 200, 200, 404, 404, 404, 404, 404])
+expect("delete: a 404 followed by the server listed again does not count; succeeds only after 5 in a row", (rc, "listed again" in out, "5 consecutive" in out), (0, True, True))
+rc, out = dele([404, 404, 404, 404, 200] * 30)
+expect("delete: never 5 in a row -> fails visibly (exit != 0, manual check)", (rc != 0, "delete manually" in out), (True, True))
 srv.shutdown()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

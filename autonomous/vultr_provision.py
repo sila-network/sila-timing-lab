@@ -149,7 +149,7 @@ def create(a):
     ssh_pubkey = open(a.ssh_pubkey).read()
     if "PRIVATE KEY" in ssh_pubkey:
         raise SystemExit("--ssh-pubkey names a PRIVATE key; give the .pub file")
-    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey)
+    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, a.diag)
     # The delete-after tag is the owner's or operator's deadline: the server
     # must be gone by then, so the billed time stays within --max-hours.
     deadline = int(time.time()) + min(DEADLINE_S, int(hours * 3600) - 600)
@@ -236,17 +236,35 @@ def check(sid, minutes, interval=30, collector_key=None):
         time.sleep(interval)
 
 
-def delete(sid):
+def delete(sid, confirmations=5, polls=90):
+    """Deletes a bare-metal server and returns only once deletion is settled.
+
+    The Vultr API has answered 404 once and then listed the same server
+    again (power stopped) for minutes after a DELETE (2026-11-28). So one
+    404 is not proof that billing stopped: the server must be absent in
+    `confirmations` consecutive checks (GET answers 404 AND the list does
+    not contain it), else the command fails visibly.
+    """
+    interval = float(os.environ.get("SILA_VULTR_POLL_SECONDS", "30"))
     code, d = call("DELETE", f"/bare-metals/{sid}")
     if code not in (204, 404):
         raise SystemExit(f"delete failed: HTTP {code} {d.get('error', '')}")
-    for _ in range(30):
+    streak = 0
+    for _ in range(polls):
         code, _d = call("GET", f"/bare-metals/{sid}")
-        if code == 404:
-            print(f"{sid}: deleted, API answers 404")
-            return
-        time.sleep(10)
-    raise SystemExit(f"{sid} still listed after deletion")
+        lc, ld = call("GET", "/bare-metals?per_page=500")
+        listed = lc != 200 or any(b.get("id") == sid for b in ld.get("bare_metals", []))
+        if code == 404 and not listed:
+            streak += 1
+            if streak >= confirmations:
+                print(f"{sid}: deleted, API answers 404 and does not list it ({confirmations} consecutive checks)")
+                return
+        else:
+            if streak:
+                print(f"{sid}: listed again after a 404 (GET {code}, listed {listed}); waiting")
+            streak = 0
+        time.sleep(interval)
+    raise SystemExit(f"{sid} still present (or not consistently absent) after deletion: check and delete manually")
 
 
 def main(argv):
@@ -260,6 +278,7 @@ def main(argv):
     c.add_argument("--pubkey", required=True)
     c.add_argument("--approved", required=True)
     c.add_argument("--ssh-pubkey", required=True, help="file with ONE OpenSSH public key")
+    c.add_argument("--diag", help="diag/<name>_test.go: run this diagnostic instead of the official measurement (never S-8 evidence)")
     c.add_argument("--max-hours", type=float, default=WORST_HOURS,
                    help="billed-time ceiling the cost check uses (default 6); the delete-after tag is 10 min earlier")
     for n in ("show", "delete"):

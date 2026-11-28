@@ -210,6 +210,18 @@ expect("evidence: SHA256SUMS covers the results", "timing.txt" in read(t, "state
 p = run(env)
 expect("finished run is not repeated", (p.returncode, last(t), calls(t).count("timing pass")), (0, "already finished; not repeating", 1))
 
+# A diagnostic run replaces the measurement and can never pass.
+t, env = world()
+open(os.path.join(env["SILA_S8_HOME"], "diag_test.go"), "w").write("package secp256k1\n")
+p = run(env)
+st = read(t, "state", "status")
+expect("diagnostic: final status 'done: DIAGNOSTIC ONLY', no official measurement, no evaluation",
+       (p.returncode, last(t), "timing" in calls(t), read(t, "state", "out", "evaluation.txt")),
+       (0, "done: DIAGNOSTIC ONLY (not S-8 evidence)", False, ""))
+expect("diagnostic: output and command recorded and covered by SHA256SUMS",
+       ("diag.txt" in read(t, "state", "out", "SHA256SUMS"), "DIAGNOSTIC ONLY" in read(t, "state", "out", "command.txt")), (True, True))
+expect("diagnostic: never evaluated by check_evidence.sh (no done: PASS)", "done: PASS" in st, False)
+
 # A failing measurement is reported as NOT PASSED, never as a pass.
 t, env = world()
 p = run(env, "fail")

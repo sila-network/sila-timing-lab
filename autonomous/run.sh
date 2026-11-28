@@ -206,6 +206,25 @@ sys.exit(0 if len(s)==10 and all(b>=0.9 for _,b in s) and max(r for r,_ in s)<=1
 	echo "AMD boost: disabled and verified (effective <= 1.02 x nominal on CPU $CPU, runtime only)" >>"$OUT/machine.txt"
 fi
 
+# ---------------------------------------------------------------- diagnostic
+# A diagnostic run (cloud-init embedded diag_test.go) replaces the official
+# measurement: it runs in a separate copy of the SILA tree (the verified
+# checkout stays clean), is never evaluated by check_evidence.sh and can
+# only end as "done: DIAGNOSTIC ONLY".
+if [ -s "$BASE/diag_test.go" ]; then
+	phase "diagnostic run (not S-8 evidence)"
+	d=$BASE/diag-src
+	rm -rf "$d" && cp -a "$src" "$d" && cp "$BASE/diag_test.go" "$d/secp256k1/zz_lab_diag_test.go" || fail "diagnostic tree"
+	echo "DIAGNOSTIC ONLY (not S-8 evidence): lab diag test in a copy of SILA $SILA_SHA, CPU $CPU, N=200000 R=10" >"$OUT/command.txt"
+	sha256sum "$BASE/diag_test.go" >>"$OUT/command.txt"
+	(cd "$d" && N=200000 R=10 timeout --kill-after=60 3h taskset -c "$CPU" go test -count=1 -timeout 0 -run 'TestAddrDiag' -v ./secp256k1) >"$OUT/diag.txt" 2>&1
+	echo "exit status: $?" >>"$OUT/diag.txt"
+	mark evaluated
+	finish
+	phase "done: DIAGNOSTIC ONLY (not S-8 evidence)"
+	exit 0
+fi
+
 # ---------------------------------------------------------------- measuring
 if [ -e "$STATE/measuring" ]; then
 	keep=$STATE/interrupted/$(date -u +%Y%m%dT%H%M%SZ)

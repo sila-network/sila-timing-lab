@@ -42,7 +42,7 @@ def b64(lab_sha, path):
 SSH_KEY = re.compile(r"(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|sk-ssh-ed25519@openssh.com|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._+-]{1,64})?")
 
 
-def build(pubkey, lab_sha, ssh_pubkey):
+def build(pubkey, lab_sha, ssh_pubkey, diag=None):
     ssh_pubkey = ssh_pubkey.strip()
     if not SSH_KEY.fullmatch(ssh_pubkey):
         raise SystemExit("SSH key must be ONE OpenSSH public key line (e.g. 'ssh-ed25519 AAAA... comment'), never a private key")
@@ -61,6 +61,13 @@ def build(pubkey, lab_sha, ssh_pubkey):
         "/opt/sila-s8/check_evidence.sh": ("0755", b64(lab_sha, "scripts/check_evidence.sh")),
         "/opt/sila-s8/endpoint.sh": ("0755", b64(lab_sha, "autonomous/endpoint.sh")),
     }
+    if diag:
+        # Diagnostic run (never S-8 evidence): a Go test file from diag/ at
+        # the same lab commit; run.sh then runs it INSTEAD of the official
+        # measurement and can only report "done: DIAGNOSTIC ONLY".
+        if not re.fullmatch(r"diag/[a-z0-9_]+_test\.go", diag):
+            raise SystemExit("--diag must name a diag/<name>_test.go file of the lab")
+        files["/opt/sila-s8/diag_test.go"] = ("0644", b64(lab_sha, diag))
     out = [
         "#cloud-config",
         "# SPDX-License-Identifier: Apache-2.0",
