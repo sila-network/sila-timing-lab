@@ -166,5 +166,5 @@ jobs:
           if sudo env SILA_S8_STATE="$t/state" SILA_S8_HOME="$t/home" bash autonomous/run.sh; then echo "::error::run.sh accepted a VM"; exit 1; fi
           grep -q 'PREFLIGHT FAILED: virtualization detected' "$t/state/out/machine.txt"
           sudo test -s "$t/state/out/SHA256SUMS"
-          if bash scripts/check_evidence.sh "$t/state/out" amd64-baremetal full 75939d59602318e8eb3561b150cf0944035a03b5 >/dev/null 2>&1; then echo "::error::evidence accepted"; exit 1; fi
+          if bash scripts/check_evidence.sh "$t/state/out" amd64-baremetal full afea896d80544fa3a38fecb85b37683d434a2bb1 >/dev/null 2>&1; then echo "::error::evidence accepted"; exit 1; fi
           echo "VM rejected, evidence not accepted"

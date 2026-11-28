@@ -25,7 +25,7 @@
 # only check_evidence.sh decides "done: PASS".
 set -uo pipefail
 SILA_REPO=https://github.com/sila-network/sila-core-primitives.git
-SILA_SHA=75939d59602318e8eb3561b150cf0944035a03b5
+SILA_SHA=afea896d80544fa3a38fecb85b37683d434a2bb1
 GO_VERSION=go1.25.14
 GO_SHA256=a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712 # linux-amd64
 CPU=2
