@@ -216,7 +216,7 @@ def check(sid, minutes, interval=30, collector_key=None):
         if p.startswith("failed"):
             print(f"ALERT: the server reports a failed run ({p}). Diagnose via SSH/View Console, then delete it manually.")
             return 3
-        if p.startswith(("phase 1: ok", "phase 2", "measuring", "resuming", "evaluating", "done", "already finished")):
+        if p.startswith(("phase 1: ok", "phase 2", "diagnostic run", "measuring", "resuming", "evaluating", "done", "already finished")):
             if not phase_ok:
                 print("phase 1 ok: SSH, firewall, cloud-init, GitHub, Go and SILA verified on the server", flush=True)
                 phase_ok = True

@@ -184,6 +184,10 @@ rc, out, dels, _ = chk("--collector-key", ck, "--minutes", "0.03")
 expect("check --collector-key: endpoint down -> exit 5", (rc, dels), (5, []))
 expect("check never prints the collector private key", open(ck, "rb").read().hex() in out, False)
 del os.environ["S8_RESULTS_URL"]
+st["health"] = "2026-11-28T18:27:42Z diagnostic run (not S-8 evidence)"
+st["server"] = {"id": "s1", "status": "active", "power_status": "running", "main_ip": "127.0.0.1"}
+rc, out, dels, _ = chk()
+expect("check: diagnostic run (after phase 1) -> exit 0, no ALERT", (rc, "ALERT" in out), (0, False))
 st["server"] = None
 expect("check: server gone -> exit 4", chk()[0], 4)
 p = subprocess.run([sys.executable, "-I", os.path.join(here, "vultr_provision.py"), "quote"],
