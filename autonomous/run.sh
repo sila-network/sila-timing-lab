@@ -215,9 +215,9 @@ if [ -s "$BASE/diag_test.go" ]; then
 	phase "diagnostic run (not S-8 evidence)"
 	d=$BASE/diag-src
 	rm -rf "$d" && cp -a "$src" "$d" && cp "$BASE/diag_test.go" "$d/secp256k1/zz_lab_diag_test.go" || fail "diagnostic tree"
-	echo "DIAGNOSTIC ONLY (not S-8 evidence): lab diag test in a copy of SILA $SILA_SHA, CPU $CPU, N=1000000 R=6" >"$OUT/command.txt"
+	echo "DIAGNOSTIC ONLY (not S-8 evidence): lab diag test in a copy of SILA $SILA_SHA, CPU $CPU, N=1000000 R=5" >"$OUT/command.txt"
 	sha256sum "$BASE/diag_test.go" >>"$OUT/command.txt"
-	(cd "$d" && N=1000000 R=6 timeout --kill-after=60 3h taskset -c "$CPU" go test -count=1 -timeout 0 -run 'TestAddrDiag' -v ./secp256k1) >"$OUT/diag.txt" 2>&1
+	(cd "$d" && N=1000000 R=5 timeout --kill-after=60 3h taskset -c "$CPU" go test -count=1 -timeout 0 -run 'Test(AddrDiag|FactorDiag)' -v ./secp256k1) >"$OUT/diag.txt" 2>&1
 	echo "exit status: $?" >>"$OUT/diag.txt"
 	mark evaluated
 	finish

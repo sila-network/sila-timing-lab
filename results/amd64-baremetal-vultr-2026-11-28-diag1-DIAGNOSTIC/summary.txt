@@ -1,0 +1,16 @@
+Sign
+  AA      h  +1.5  +0.5  -1.7  +0.6  +0.3  -0.2 | mean h +0.16 (t +0.4) | mean s +1.07 | p1 mean +1.24 p2 mean +0.91
+  same    h  +1.4  -1.3  +2.0  +0.4  -1.7  +1.3 | mean h +0.36 (t +0.6) | mean s +0.55 | p1 mean +0.92 p2 mean +0.19
+  ctl     h  -0.2  +1.5  -0.1  -0.2  +1.4  -1.5 | mean h +0.15 (t +0.3) | mean s +0.58 | p1 mean +0.73 p2 mean +0.42
+  ctlrev  h  +1.2  +2.6  +1.8  -0.5  +1.4  -1.2 | mean h +0.86 (t +1.5) | mean s +0.70 | p1 mean -0.17 p2 mean +1.57
+  both    h -11.1  -1.6  +1.0  +0.1  -0.1  -0.3 | mean h -2.01 (t -1.1) | mean s +1.26 | p1 mean -0.76 p2 mean +3.27
+  test    h  -0.8  -0.5  +1.9  -1.7  +1.8  +0.7 | mean h +0.22 (t +0.4) | mean s -1.24 | p1 mean -1.01 p2 mean -1.46
+  inter   h  +1.7  -1.0  +1.2  -0.1  +0.3  -0.2 | mean h +0.32 (t +0.8) | mean s +0.62 | p1 mean +0.94 p2 mean +0.30
+PublicKey
+  AA      h  +0.3  +1.1  -0.2  +0.1  +0.3  +1.5 | mean h +0.53 (t +1.9) | mean s +0.16 | p1 mean +0.69 p2 mean -0.36
+  same    h  +1.0  +1.7  +0.1  -0.5  +0.2  -0.8 | mean h +0.27 (t +0.7) | mean s +0.28 | p1 mean +0.55 p2 mean +0.01
+  ctl     h  -4.7  -5.5  -5.2  -5.2  -5.3  -7.5 | mean h -5.57 (t -13.7) | mean s -3.35 | p1 mean -8.92 p2 mean +2.22
+  ctlrev  h  +0.1  -0.2  -2.9  -0.3  -0.7  -0.1 | mean h -0.67 (t -1.5) | mean s +1.03 | p1 mean +1.70 p2 mean +0.35
+  both    h  -0.4  +2.7  +1.1  +0.2  +0.7  -0.2 | mean h +0.68 (t +1.5) | mean s -0.80 | p1 mean -0.13 p2 mean -1.48
+  test    h  +2.0  +0.6  +1.3  -0.6  -2.2  +4.5 | mean h +0.94 (t +1.0) | mean s +1.68 | p1 mean +2.63 p2 mean +0.74
+  inter   h  +1.3  +1.0  +0.1  -0.4  -0.0  -0.1 | mean h +0.32 (t +1.2) | mean s -0.74 | p1 mean -0.43 p2 mean -1.06
