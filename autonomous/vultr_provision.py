@@ -240,7 +240,7 @@ def delete(sid, confirmations=5, polls=90):
     """Deletes a bare-metal server and returns only once deletion is settled.
 
     The Vultr API has answered 404 once and then listed the same server
-    again (power stopped) for minutes after a DELETE (2026-11-28). So one
+    again (power stopped) for minutes after a deletion request (2026-11-28). So one
     404 is not proof that billing stopped: the server must be absent in
     `confirmations` consecutive checks (GET answers 404 AND the list does
     not contain it), else the command fails visibly.
