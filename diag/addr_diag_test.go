@@ -4,6 +4,7 @@
 package secp256k1
 
 import (
+	"fmt"
 	"math/big"
 	"math/rand"
 	"os"
@@ -12,19 +13,32 @@ import (
 	"testing"
 )
 
-// Diagnostic, not part of SILA. It separates a value dependence from a
-// harness address effect in the S-8 Sign and PublicKey paths.
-// Loader "sep": the key is copied from the class's own array, as in the
-// official harness. Loader "both": both arrays' entries are read on every
-// sample (same cache footprint for both classes), then the chosen one is
-// copied. Comparisons, each counterbalanced (pooled crop):
-//   test   a (tiny secrets) vs b (random)
-//   ctl    c (random) vs b (random)
-//   same   b vs a copy of b in another array (identical values)
-//   inter  a vs b stored interleaved in ONE array (same address region)
-func TestAddrDiag2(t *testing.T) {
+// TestAddrDiag is a lab diagnostic, never S-8 evidence. It explains the
+// AMD64 run 4 finding: the PublicKey random-vs-random control was positive
+// in all 10 runs, and Sign's production statistic was mostly negative.
+//
+// Each comparison is measured as in the official harness: two measurements
+// (classes x,y then y,x) with the pooled-crop statistic p1, p2. The half
+// difference h = (p1 - p2)/2 cancels a position bias only when it is the
+// SAME in both measurements; the position part s = (p1 + p2)/2 is logged too.
+//
+//	AA      b vs b (same array, same values): any h is pure harness effect
+//	same    copy-of-b vs b (same values, other array): address only
+//	ctl     c vs b, separate arrays (the official control)
+//	ctlrev  the same, with the two measurements in reverse order: a
+//	        time drift of the position bias flips the sign of h, a real
+//	        difference between c and b does not
+//	both    c vs b, both arrays read on every sample (same footprint)
+//	test    a (tiny secrets) vs b (the official test)
+//	inter   a vs b stored interleaved in one array
+//
+// Environment: N samples per measurement, R repetitions, OPS (Sign,PublicKey).
+func TestAddrDiag(t *testing.T) {
 	samples, _ := strconv.Atoi(os.Getenv("N"))
 	reps, _ := strconv.Atoi(os.Getenv("R"))
+	if samples <= 0 || reps <= 0 {
+		t.Skip("set N and R")
+	}
 	key := &PrivateKey{valid: true}
 	var sinkP PublicKey
 	digest := [32]byte{7}
@@ -42,11 +56,11 @@ func TestAddrDiag2(t *testing.T) {
 		return ks
 	}
 	var sink uint64
-	only := os.Getenv("OPS")
-	for _, name := range []string{"Sign", "PublicKey"} {
-		if only != "" && !strings.Contains(only, name) {
-			continue
-		}
+	names := []string{"Sign", "PublicKey"}
+	if v := os.Getenv("OPS"); v != "" {
+		names = strings.Split(v, ",")
+	}
+	for _, name := range names {
 		run := ops[name]
 		for r := 0; r < reps; r++ {
 			rng := rand.New(rand.NewSource(int64(1000*r + len(name))))
@@ -83,21 +97,29 @@ func TestAddrDiag2(t *testing.T) {
 					}
 				}
 			}
-			il := func(first int) func(int, int) { // interleaved single array
-				return func(class, i int) {
-					*key = inter[2*(i%256)+(class^first)]
-				}
+			il := func(first int) func(int, int) {
+				return func(class, i int) { *key = inter[2*(i%256)+(class^first)] }
 			}
-			half := func(l1, l2 func(int, int)) float64 {
+			type res struct{ h, s, p1, p2 float64 }
+			pair := func(l1, l2 func(int, int)) res {
 				_, p1 := measureClassesBoth(samples, l1, run)
 				_, p2 := measureClassesBoth(samples, l2, run)
-				return (p1 - p2) / 2
+				return res{(p1 - p2) / 2, (p1 + p2) / 2, p1, p2}
 			}
-			t.Logf("%-9s rep %d | sep: test %+6.2f ctl %+6.2f same %+6.2f | both: test %+6.2f ctl %+6.2f same %+6.2f | inter: test %+6.2f",
-				name, r,
-				half(sep(ka, kb), sep(kb, ka)), half(sep(kc, kb), sep(kb, kc)), half(sep(kbCopy, kb), sep(kb, kbCopy)),
-				half(both(ka, kb), both(kb, ka)), half(both(kc, kb), both(kb, kc)), half(both(kbCopy, kb), both(kb, kbCopy)),
-				half(il(0), il(1)))
+			line := fmt.Sprintf("%-9s rep %d |", name, r)
+			add := func(tag string, x res) {
+				line += fmt.Sprintf(" %s h %+6.2f s %+6.2f (%+6.2f %+6.2f) |", tag, x.h, x.s, x.p1, x.p2)
+			}
+			add("AA", pair(sep(kb, kb), sep(kb, kb)))
+			add("same", pair(sep(kbCopy, kb), sep(kb, kbCopy)))
+			add("ctl", pair(sep(kc, kb), sep(kb, kc)))
+			rev := pair(sep(kb, kc), sep(kc, kb)) // reverse order; h negated to compare with ctl
+			rev.h = -rev.h
+			add("ctlrev", rev)
+			add("both", pair(both(kc, kb), both(kb, kc)))
+			add("test", pair(sep(ka, kb), sep(kb, ka)))
+			add("inter", pair(il(0), il(1)))
+			t.Log(line)
 		}
 	}
 	_ = sinkP
