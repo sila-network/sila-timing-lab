@@ -119,6 +119,17 @@ expect("request: plan, label, guard tag", (path, body["plan"], body["label"], "s
 expect("request: delete-after = creation + 5 h 50 min", abs(deadline - (now.timestamp() + 350 * 60)) < 120, True)
 expect("request: cloud-init carries the SSH public key, no private key, no API key",
        ("ssh-ed25519 AAAAC3Nza" in ud, "PRIVATE KEY" in ud, "vk-secret" in json.dumps(body)), (True, False, False))
+rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2")
+expect("$2 approval with the default 6 h ceiling ($2.46): refused", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2", "--max-hours", "4")
+dl = int([t for t in st["posts"][0][1]["tags"] if t.startswith("sila-s8-delete-after=")][0].split("=")[1]) if posts else 0
+expect("$2 approval with --max-hours 4 ($1.64): one server, delete-after = creation + 3 h 50 min",
+       (rc, posts, abs(dl - (now.timestamp() + 4 * 3600 - 600)) < 120), (0, 1, True))
+rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2", "--max-hours", "5")
+expect("$2 approval with --max-hours 5 ($2.05): refused", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@3", "--max-hours", "0.5")
+expect("--max-hours below 1: refused", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@3")
 expect("no billing guard is required; output points to check and manual deletion",
        ("check new-id" in out, "Deletion is manual" in out, "guard" in out.lower()), (True, True, False))
 expect("create never deletes anything", st["deletes"], [])

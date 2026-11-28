@@ -132,13 +132,16 @@ def quote(region):
 def create(a):
     p = plan()
     h = float(p["hourly_cost"])
-    worst = h * WORST_HOURS
+    hours = a.max_hours
+    if not 1.0 <= hours <= WORST_HOURS:
+        raise SystemExit(f"--max-hours must be between 1 and {WORST_HOURS:g}")
+    worst = h * hours
     want = f"{PLAN}@{a.region}@"
     if not a.approved.startswith(want):
         raise SystemExit(f"--approved must be {want}<max USD> as approved by the owner")
     limit = float(a.approved[len(want):])
     if worst > limit or worst > BUDGET_USD:
-        raise SystemExit(f"worst case ${worst:.2f} exceeds the approved ${limit:g} or the budget ${BUDGET_USD:g}")
+        raise SystemExit(f"worst case ${worst:.2f} ({hours:g} h) exceeds the approved ${limit:g} or the budget ${BUDGET_USD:g}")
     if not available(a.region):
         raise SystemExit(f"{PLAN} is not available in {a.region} now")
     if any(s.get("label", "").startswith("sila-s8-") for s in ok("GET", "/bare-metals?per_page=500")["bare_metals"]):
@@ -147,7 +150,9 @@ def create(a):
     if "PRIVATE KEY" in ssh_pubkey:
         raise SystemExit("--ssh-pubkey names a PRIVATE key; give the .pub file")
     user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey)
-    deadline = int(time.time()) + DEADLINE_S
+    # The delete-after tag is the owner's or operator's deadline: the server
+    # must be gone by then, so the billed time stays within --max-hours.
+    deadline = int(time.time()) + min(DEADLINE_S, int(hours * 3600) - 600)
     d = ok("POST", "/bare-metals", {
         "region": a.region, "plan": PLAN, "os_id": OS_ID, "label": LABEL, "hostname": LABEL,
         "tags": ["sila-s8", f"sila-s8-delete-after={deadline}"],
@@ -255,6 +260,8 @@ def main(argv):
     c.add_argument("--pubkey", required=True)
     c.add_argument("--approved", required=True)
     c.add_argument("--ssh-pubkey", required=True, help="file with ONE OpenSSH public key")
+    c.add_argument("--max-hours", type=float, default=WORST_HOURS,
+                   help="billed-time ceiling the cost check uses (default 6); the delete-after tag is 10 min earlier")
     for n in ("show", "delete"):
         sub.add_parser(n).add_argument("id")
     k = sub.add_parser("check")
