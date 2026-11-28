@@ -43,12 +43,22 @@ official output does not record the crop level). The Vultr pattern
 matches it, and the simulation shows the effect grows with the sample
 count (11 % at 200k, 20 % at 1M).
 
-## Proposed fix (needs owner approval and a new approved SILA commit)
+## Fix adopted in SILA (2026-11-28): dual rule, not pooled-only
 
-diag/proposed-pooled-crop.patch: test file only (timing_test.go):
-`maxAbsWelch` crops both classes at the pooled threshold; adds
-TestTimingDetectorBimodalNull (false-positive control) and
-TestTimingDetectorShift (power). TestTimingDetectorTailLeak still passes.
+Validation (diag/validate_pooled.py; outputs results/S8-validate-dual-200k.txt
+and -1m.txt) showed that the pooled crop ALONE loses real leaks: a fixed
+threshold compresses a shift (at keep 0.5 a normal keeps ~36 % of it).
+At 1,000,000 samples: a 1 % / 1000 ns rare leak on heavy-tailed timings is
+found in 100 % of runs by the own-percentile statistic and 0 % by pooled;
+a 3 ns shift on bimodal timings 80 % vs 30 %. diag/proposed-pooled-crop.patch
+is therefore superseded.
+
+sila-core-primitives dev/s8-pooled-crop (test file only) computes both
+statistics from the same samples: FAIL if either has all 10 runs beyond 4.5
+with one sign (the own-crop artifact has a random sign: P(false FAIL)
+<= 5e-11 per path); NOISY on the pooled control only (0 false NOISY in
+1,000 runs at 200k and 150 at 1M; old rule up to 54 %). Power is at least
+that of the approved statistic in every simulated case.
 
 ## Runs
 

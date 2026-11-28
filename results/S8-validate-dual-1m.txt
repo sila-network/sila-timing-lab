@@ -1,0 +1,39 @@
+== NULL (identical classes), 1000000 samples per measurement, 150 runs each
+distribution    own: runs>4.5  P(NOISY)  max|t| |  pooled: runs>4.5  95% upper  P(NOISY)  max|t|
+unimodal               0.0000    0.0000     2.9 |            0.0000     0.0200    0.0162     2.6
+bimodal-50             0.1733    0.5385    11.9 |            0.0000     0.0200    0.0162     2.4
+bimodal-25             0.0733    0.1636     6.9 |            0.0000     0.0200    0.0162     2.6
+heavy-tail             0.0000    0.0000     3.0 |            0.0000     0.0200    0.0162     2.5
+ticks-7.5ns            0.0000    0.0000     2.4 |            0.0000     0.0200    0.0162     2.4
+
+== POWER (real leaks), 40 runs each: q = runs with t > 4.5 in the leak's direction; P(FAIL) = q^10
+leak                                           own q own P(FAIL) | pooled q pooled P(FAIL) | own null rate
+unimodal shift 2 ns                             0.35       0.000 |     0.10          0.000 |        0.0000
+unimodal shift 3 ns                             0.93       0.459 |     0.70          0.028 |        0.0000
+unimodal shift 5 ns                             1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal shift 10 ns                            1.00       1.000 |     1.00          1.000 |        0.0000
+bimodal-25 shift 3 ns                           0.80       0.107 |     0.30          0.000 |        0.0733
+bimodal-25 shift 5 ns                           1.00       1.000 |     1.00          1.000 |        0.0733
+bimodal-25 shift 10 ns                          1.00       1.000 |     1.00          1.000 |        0.0733
+ticks-7.5ns shift 1 ns                          1.00       1.000 |     1.00          1.000 |        0.0000
+ticks-7.5ns shift 2 ns                          1.00       1.000 |     1.00          1.000 |        0.0000
+heavy-tail shift 5 ns                           1.00       1.000 |     1.00          1.000 |        0.0000
+heavy-tail shift 10 ns                          1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-slow 300 ns x 5 %                 1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-slow 300 ns x 1 %                 0.85       0.197 |     0.82          0.146 |        0.0000
+unimodal rare-slow 1000 ns x 1 %                1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-slow 3000 ns x 0.1 %              0.75       0.056 |     0.75          0.056 |        0.0000
+unimodal rare-slow 10000 ns x 0.1 %             1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-fast 300 ns x 5 %                 1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-fast 300 ns x 1 %                 1.00       1.000 |     0.95          0.599 |        0.0000
+unimodal rare-fast 1000 ns x 1 %                1.00       1.000 |     1.00          1.000 |        0.0000
+bimodal-25 rare-slow 1000 ns x 1 %              1.00       1.000 |     1.00          1.000 |        0.0733
+heavy-tail rare-slow 1000 ns x 1 %              1.00       1.000 |     0.00          0.000 |        0.0000
+
+== PROPOSED RULE (dual) under the NULL: FAIL needs 10 runs beyond 4.5 with one sign on either statistic; NOISY on pooled control
+distribution    P(false FAIL)  P(false NOISY) (95% upper) |  old rule P(false NOISY)
+unimodal             2.00e-20                      0.0162 |                   0.0000
+bimodal-50           4.78e-11                      0.0162 |                   0.5385
+bimodal-25           8.79e-15                      0.0162 |                   0.1636
+heavy-tail           2.00e-20                      0.0162 |                   0.0000
+ticks-7.5ns          2.00e-20                      0.0162 |                   0.0000
