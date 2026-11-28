@@ -9,7 +9,7 @@
 # rejected.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-sha=75939d59602318e8eb3561b150cf0944035a03b5
+sha=afea896d80544fa3a38fecb85b37683d434a2bb1
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
 
@@ -56,5 +56,15 @@ expect reject "virtual machine (Linux)"           "$(make n amd64-baremetal pass
 expect reject "a production path missing"         "$(make o arm64-mac pass 0 '/PublicKey/d')" arm64-mac full
 expect reject "preflight failed"                  "$(make p arm64-mac pass 0 's/^preflight: ok/PREFLIGHT FAILED: x/')" arm64-mac full
 expect reject "empty output"                      "$(d=$tmp/q; mkdir -p $d; : >$d/timing.txt; echo 'preflight: ok' >$d/machine.txt; echo $d)" arm64-mac full
+# Output format of the dual-rule harness (sila-core-primitives afea896, PR #7):
+# pooled and own-crop statistics on one line, an optional note line.
+NEWFMT='s/\[production\] t \[0.1 ...\]; control t \[0.2 ...\]/[production] pooled t [0.1 ...]; control t [0.2 ...]; own-crop t [0.3 ...]; own-crop ctl [9.9 -8.8 ...]/'
+NOTE='/Sign  *verdict:/i\    timing_test.go:383: Sign                   note: own-crop ctl beyond the bound in 3 of 10 runs (not used for NOISY; blocks an own-crop FAIL)'
+expect accept "new format: complete passing amd64 run"            "$(make r amd64-baremetal pass 0 "$NEWFMT")" amd64-baremetal full
+expect accept "new format: pass with an own-crop ctl note"         "$(make s amd64-baremetal pass 0 "$NEWFMT;$NOTE")" amd64-baremetal full
+expect reject "new format: own-crop INCONCLUSIVE"                 "$(make t2 amd64-baremetal 'INCONCLUSIVE (own-crop test and own-crop control both beyond the bound; repeat after preparation)' 0 "$NEWFMT")" amd64-baremetal full
+expect reject "new format: Sign FAIL"                             "$(make u amd64-baremetal 'FAIL (secret-dependent timing difference)' 1 "$NEWFMT")" amd64-baremetal full
+expect reject "new format: Sign NOISY"                            "$(make v amd64-baremetal 'NOISY (control beyond the bound; the result does not count)' 1 "$NEWFMT")" amd64-baremetal full
+expect reject "new format: old approved commit 75939d59"          "$(make w amd64-baremetal pass 0 "$NEWFMT;s/^commit: .*/commit: 75939d59602318e8eb3561b150cf0944035a03b5/")" amd64-baremetal full
 echo "failures: $fails"
 [ "$fails" -eq 0 ]

@@ -8,7 +8,7 @@ measurement** of SILA secp256k1 (Issue #4 of
 runners registered only here, never on the public SILA repository.
 
 - **Measured code:** `sila-network/sila-core-primitives` at
-  `75939d59602318e8eb3561b150cf0944035a03b5`, fetched unmodified and
+  `afea896d80544fa3a38fecb85b37683d434a2bb1`, fetched unmodified and
   checked for the exact SHA and a clean tree.
 - **Command:** `scripts/timing_dedicated.sh 1000000 10 2`, unchanged.
 - **Criteria:** unchanged. `scripts/check_evidence.sh` only reads the
