@@ -8,7 +8,7 @@ measurement** of SILA secp256k1 (Issue #4 of
 runners registered only here, never on the public SILA repository.
 
 - **Measured code:** `sila-network/sila-core-primitives` at
-  `afea896d80544fa3a38fecb85b37683d434a2bb1`, fetched unmodified and
+  `086aa981ac42e7bd019eb55a35631d5d2921b3f3`, fetched unmodified and
   checked for the exact SHA and a clean tree.
 - **Command:** `scripts/timing_dedicated.sh 1000000 10 2`, unchanged.
 - **Criteria:** unchanged. `scripts/check_evidence.sh` only reads the
@@ -356,7 +356,7 @@ behind a browser check). Two causes remain possible and both are removed:
    cloud-init has finished and checks: cloud-init `status: done`, SSH
    listening on 22, firewall, bare metal (`systemd-detect-virt` = `none`,
    unchanged), root, GitHub reachable, Go 1.25.14 checksum-verified, SILA at
-   `afea896d…` clean, DIT wrapper compiled. Any failure stops the run as
+   `086aa981…` clean, DIT wrapper compiled. Any failure stops the run as
    `failed: …` before the measurement.
 2. **Phase 2, only after "phase 1: ok"**: SMT off at runtime, system/user
    slices confined to the other CPUs (`systemctl set-property --runtime`),
@@ -418,7 +418,7 @@ rate-limited; if HTTPS does not come up, collect over SSH (owner's key):
 ```
 scp -r root@<ip>:/var/lib/sila-s8/out results/amd64-baremetal
 (cd results/amd64-baremetal && sha256sum -c SHA256SUMS)
-bash scripts/check_evidence.sh results/amd64-baremetal amd64-baremetal full afea896d80544fa3a38fecb85b37683d434a2bb1
+bash scripts/check_evidence.sh results/amd64-baremetal amd64-baremetal full 086aa981ac42e7bd019eb55a35631d5d2921b3f3
 ```
 
 ### Not proven before a real run
