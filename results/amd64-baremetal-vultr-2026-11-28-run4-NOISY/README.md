@@ -23,6 +23,6 @@
 1. **PublicKey control:** the pooled control compares two sets of uniformly random keys (`c` vs `b`, with new sets drawn in every run). It is **positive in all 10 runs** (4.40 to 7.63). That is a systematic difference with one sign, not scattered noise.
 2. **Sign, production statistic:** the pooled value is negative in 8 of 10 runs (mean −1.76), and the own-crop value is negative in 7 of 10. No run is beyond 4.5 with one sign in all 10 runs, so the rule gives "pass". Taken together, though, the shift is significant and must be explained before S-8 can close.
 
-Both findings are investigated in `results/S8-run4-investigation-2026-11-28.md`.
+Both findings were investigated in two diagnostic runs (never S-8 evidence): `results/amd64-baremetal-vultr-2026-11-28-diag1-DIAGNOSTIC/` and `results/amd64-baremetal-vultr-2026-11-28-diag2-FACTORIAL/`. The harness fix and the official re-run are in `results/amd64-baremetal-vultr-2026-11-28-run5-PASS/`.
 
 Copyright 2026 Ahmed Ibrahim; Apache-2.0.
