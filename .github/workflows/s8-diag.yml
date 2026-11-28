@@ -40,15 +40,18 @@ jobs:
           path: sim-*.json
 
   fix-check:
-    # The proposed harness fix (test file only; SILA production code
-    # untouched): the new false-positive control fails on the OFFICIAL crop
-    # and passes on the pooled crop, which still detects the tail leak and a
-    # 10 ns difference.
+    # 1. The artifact of the PREVIOUSLY approved statistic (75939d59, own-
+    #    percentile crop only): a false-positive control on identical bimodal
+    #    data must FAIL there. Historical, pinned to that commit.
+    # 2. The approved commit (SILA_SHA, dual-rule verdict, PR #7): all
+    #    detector and verdict-rule tests must pass.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      OLD_SHA: 75939d59602318e8eb3561b150cf0944035a03b5
     steps:
       - uses: actions/checkout@v4
-      - name: Go and SILA at the approved commit
+      - name: Go, SILA at the previous and at the approved commit
         run: |
           set -euo pipefail
           f=$GO_VERSION.linux-amd64.tar.gz
@@ -56,11 +59,15 @@ jobs:
           [ "$(sha256sum "$f" | cut -d' ' -f1)" = a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712 ]
           tar -C "$RUNNER_TEMP" -xzf "$f"
           echo "$RUNNER_TEMP/go/bin" >>"$GITHUB_PATH"
-          git init -q "$RUNNER_TEMP/sila"
-          git -C "$RUNNER_TEMP/sila" fetch -q --depth 1 https://github.com/sila-network/sila-core-primitives.git "$SILA_SHA"
-          git -C "$RUNNER_TEMP/sila" -c advice.detachedHead=false checkout -q FETCH_HEAD
-      - name: New false-positive control against the OFFICIAL crop (must FAIL)
-        working-directory: ${{ runner.temp }}/sila
+          for v in old:$OLD_SHA new:$SILA_SHA; do
+            d="$RUNNER_TEMP/sila-${v%%:*}"
+            git init -q "$d"
+            git -C "$d" fetch -q --depth 1 https://github.com/sila-network/sila-core-primitives.git "${v#*:}"
+            git -C "$d" -c advice.detachedHead=false checkout -q FETCH_HEAD
+            [ "$(git -C "$d" rev-parse HEAD)" = "${v#*:}" ]
+          done
+      - name: Previous statistic (75939d59) gives a false positive on identical data (must FAIL)
+        working-directory: ${{ runner.temp }}/sila-old
         env: {GOTOOLCHAIN: local, GOFLAGS: -mod=readonly}
         run: |
           python3 - "$GITHUB_WORKSPACE/diag/proposed-pooled-crop.patch" <<'PY'
@@ -71,18 +78,14 @@ jobs:
           open("secp256k1/bimodal_orig_test.go", "w").write('package secp256k1\n\nimport (\n\t"math"\n\t"math/rand"\n\t"testing"\n)\n\n' + body + "\n")
           PY
           set -o pipefail  # the exit status must be go test's, not tee's
-          if go test -count=1 -run 'TestTimingDetectorBimodalNull' -v ./secp256k1 | tee orig.txt; then echo "::error::official crop unexpectedly passed"; exit 1; fi
+          if go test -count=1 -run 'TestTimingDetectorBimodalNull' -v ./secp256k1 | tee orig.txt; then echo "::error::previous statistic unexpectedly passed"; exit 1; fi
           grep 'false positive' orig.txt
-          rm secp256k1/bimodal_orig_test.go
-          git status --porcelain
-      - name: Patched (pooled crop) passes all detector controls
-        working-directory: ${{ runner.temp }}/sila
+      - name: Approved commit passes all detector and verdict-rule tests
+        working-directory: ${{ runner.temp }}/sila-new
         env: {GOTOOLCHAIN: local, GOFLAGS: -mod=readonly}
         run: |
-          git apply "$GITHUB_WORKSPACE/diag/proposed-pooled-crop.patch"
-          git diff --stat
           go vet ./secp256k1
-          go test -count=1 -run 'TestTimingDetector' -v ./secp256k1
+          go test -count=1 -run 'TestTimingDetector|TestS8Verdict' -v ./secp256k1
 
   measure:
     strategy:
