@@ -26,7 +26,7 @@ import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 lab = os.path.dirname(here)
-SHA = "086aa981ac42e7bd019eb55a35631d5d2921b3f3"
+SHA = "d12685360fc59afff0fa683d9429e0c9db889e14"
 GO_SHA = "a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712"
 fails = 0
 
@@ -242,7 +242,7 @@ expect("interrupted: status left at 'measuring', never done", last(t).startswith
 p = run(env, "pass")
 st = read(t, "state", "status")
 expect("resume: Go and SILA verified, not downloaded again", (st.count(" phase 1: Go\n"), "Go go1.25.14 already verified" in st,
-                                                             "SILA 086aa981ac42e7bd019eb55a35631d5d2921b3f3 already verified" in st), (1, True, True))
+                                                             "SILA d12685360fc59afff0fa683d9429e0c9db889e14 already verified" in st), (1, True, True))
 expect("resume: interruption announced, partial output set aside", ("resuming: the previous measurement was interrupted" in st,
        any("partial line" in read(t, "state", "interrupted", d, "timing.txt") for d in os.listdir(os.path.join(t, "state", "interrupted")))), (True, True))
 expect("resume: partial output never in the result", "partial line" in read(t, "state", "out", "timing.txt"), False)

@@ -21,7 +21,7 @@
 #    unchanged criteria; HWCR is checked again afterwards.
 # The first run's results are kept unchanged in /var/lib/sila-s8/run1-out.
 set -uo pipefail
-SHA=086aa981ac42e7bd019eb55a35631d5d2921b3f3
+SHA=d12685360fc59afff0fa683d9429e0c9db889e14
 CPU=2
 ST=/var/lib/sila-s8
 BASE=/opt/sila-s8
