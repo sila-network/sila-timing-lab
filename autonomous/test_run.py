@@ -309,43 +309,48 @@ for name, amd, msg in [("HWCR write has no effect", "stuck", "AMD boost still en
            (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
 
 # arm64 bare metal (Vultr GH200): DIT proof and frequency control before measuring.
-t, env = world(arch="aarch64")
-p = run(env, "passarm")
-m = read(t, "state", "out", "machine.txt")
-d = read(t, "state", "out", "dit.txt")
-expect("arm64: exit 0, done: PASS as arm64-baremetal",
-       (p.returncode, last(t), "machine label: arm64-baremetal" in m), (0, "done: PASS", True))
-expect("arm64: Go linux-arm64 archive downloaded and checksum-verified",
-       ("go1.25.14.linux-arm64.tar.gz" in calls(t), "linux-amd64" in calls(t)), (True, False))
-expect("arm64: DIT proof made for the approved SHA before measuring",
-       ("DIT proof: ok" in d, f"secret work inside withDIT at {SHA}" in d, "dit.txt" in read(t, "state", "out", "SHA256SUMS")), (True, True, True))
-expect("arm64: frequency fixed at the maximum and verified under load",
-       ("arm64 frequency: fixed at 3400000 kHz and verified" in m,
-        read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_min_freq").strip(),
-        read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_governor").strip()), (True, "3400000", "performance"))
-st = read(t, "state", "status")
-expect("arm64: order phase 1 ok < frequency control < measuring; no AMD boost control",
-       (st.index("phase 1: ok") < st.index("phase 2: arm64 frequency control") < st.index("measuring"), "AMD boost" in st), (True, False))
-ok = subprocess.run(["bash", os.path.join(lab, "scripts", "check_evidence.sh"), os.path.join(t, "state", "out"),
-                     "amd64-baremetal", "full", SHA], capture_output=True).returncode
-expect("arm64 evidence is not accepted as amd64-baremetal", ok != 0, True)
-t, env = world(arch="aarch64", freq="none")
-p = run(env, "passarm")
-expect("arm64 without a cpufreq interface: recorded as firmware-managed, measurement runs",
-       (p.returncode, last(t), "arm64 frequency: no cpufreq interface" in read(t, "state", "out", "machine.txt")), (0, "done: PASS", True))
-for name, kw, msg in [("no dit flag in /proc/cpuinfo", {"dit": False}, "FEAT_DIT not available"),
-                      ("dit_proof.sh missing", {"ditproof": False}, "dit_proof.sh missing"),
-                      ("Go's DIT tests skipped (no PSTATE.DIT)", {"dittest": "skip"}, "DIT proof failed"),
-                      ("frequency not fixed under load", {"freq": "drift"}, "arm64 frequency not fixed"),
-                      ("virtual machine", {"virt": "kvm"}, "virtualization detected")]:
-    t, env = world(arch="aarch64", **kw)
+# Simulated toolchain only: with S8_REAL_GO=1 the real linux-arm64 Go cannot run on
+# the x86-64 CI host (the real arm64 toolchain runs in the macOS dry run).
+if REAL_GO:
+    print("skip arm64 cases: real-Go mode on an x86-64 host (covered by the simulated run)")
+else:
+    t, env = world(arch="aarch64")
     p = run(env, "passarm")
-    expect(f"arm64: {name} -> failed before measuring, never a pass",
-           (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
-t, env = world(arch="riscv64")
-p = run(env)
-expect("unsupported architecture: failed before any download",
-       (p.returncode, last(t).startswith("failed: not Linux on x86-64 or arm64"), "curl" in calls(t)), (1, True, False))
+    m = read(t, "state", "out", "machine.txt")
+    d = read(t, "state", "out", "dit.txt")
+    expect("arm64: exit 0, done: PASS as arm64-baremetal",
+           (p.returncode, last(t), "machine label: arm64-baremetal" in m), (0, "done: PASS", True))
+    expect("arm64: Go linux-arm64 archive downloaded and checksum-verified",
+           ("go1.25.14.linux-arm64.tar.gz" in calls(t), "linux-amd64" in calls(t)), (True, False))
+    expect("arm64: DIT proof made for the approved SHA before measuring",
+           ("DIT proof: ok" in d, f"secret work inside withDIT at {SHA}" in d, "dit.txt" in read(t, "state", "out", "SHA256SUMS")), (True, True, True))
+    expect("arm64: frequency fixed at the maximum and verified under load",
+           ("arm64 frequency: fixed at 3400000 kHz and verified" in m,
+            read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_min_freq").strip(),
+            read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_governor").strip()), (True, "3400000", "performance"))
+    st = read(t, "state", "status")
+    expect("arm64: order phase 1 ok < frequency control < measuring; no AMD boost control",
+           (st.index("phase 1: ok") < st.index("phase 2: arm64 frequency control") < st.index("measuring"), "AMD boost" in st), (True, False))
+    ok = subprocess.run(["bash", os.path.join(lab, "scripts", "check_evidence.sh"), os.path.join(t, "state", "out"),
+                         "amd64-baremetal", "full", SHA], capture_output=True).returncode
+    expect("arm64 evidence is not accepted as amd64-baremetal", ok != 0, True)
+    t, env = world(arch="aarch64", freq="none")
+    p = run(env, "passarm")
+    expect("arm64 without a cpufreq interface: recorded as firmware-managed, measurement runs",
+           (p.returncode, last(t), "arm64 frequency: no cpufreq interface" in read(t, "state", "out", "machine.txt")), (0, "done: PASS", True))
+    for name, kw, msg in [("no dit flag in /proc/cpuinfo", {"dit": False}, "FEAT_DIT not available"),
+                          ("dit_proof.sh missing", {"ditproof": False}, "dit_proof.sh missing"),
+                          ("Go's DIT tests skipped (no PSTATE.DIT)", {"dittest": "skip"}, "DIT proof failed"),
+                          ("frequency not fixed under load", {"freq": "drift"}, "arm64 frequency not fixed"),
+                          ("virtual machine", {"virt": "kvm"}, "virtualization detected")]:
+        t, env = world(arch="aarch64", **kw)
+        p = run(env, "passarm")
+        expect(f"arm64: {name} -> failed before measuring, never a pass",
+               (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
+    t, env = world(arch="riscv64")
+    p = run(env)
+    expect("unsupported architecture: failed before any download",
+           (p.returncode, last(t).startswith("failed: not Linux on x86-64 or arm64"), "curl" in calls(t)), (1, True, False))
 
 # Bounded: a third interruption ends the run as failed.
 t, env = world()
