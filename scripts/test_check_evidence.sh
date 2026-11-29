@@ -9,7 +9,7 @@
 # rejected.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-sha=afea896d80544fa3a38fecb85b37683d434a2bb1
+sha=086aa981ac42e7bd019eb55a35631d5d2921b3f3
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
 
@@ -31,7 +31,13 @@ make() { # make <dir> <machine> <verdict for Sign> <exit> <extra sed>
 		[ "$4" = 0 ] && echo "ok  	github.com/sila-network/sila-core-primitives/secp256k1	3600.0s" || echo "FAIL"
 		echo "exit status: $4"
 	} >"$d/timing.txt"
-	[ -n "${5:-}" ] && sed -i.bak "$5" "$d/timing.txt" "$d/machine.txt"
+	{
+		echo "--- PASS: TestWithDataIndependentTiming (0.00s)"
+		echo "--- PASS: TestDITPanic (0.00s)"
+		echo "-- 2. secret work inside withDIT at $sha"
+		echo "DIT proof: ok"
+	} >"$d/dit.txt"
+	[ -n "${5:-}" ] && sed -i.bak "$5" "$d/timing.txt" "$d/machine.txt" "$d/dit.txt"
 	echo "$d"
 }
 expect() { # expect <accept|reject> <name> <dir> <machine> <mode>
@@ -55,6 +61,10 @@ expect reject "virtual machine (macOS)"           "$(make m arm64-mac pass 0 's/
 expect reject "virtual machine (Linux)"           "$(make n amd64-baremetal pass 0 's/systemd-detect-virt): none/systemd-detect-virt): kvm/')" amd64-baremetal full
 expect reject "a production path missing"         "$(make o arm64-mac pass 0 '/PublicKey/d')" arm64-mac full
 expect reject "preflight failed"                  "$(make p arm64-mac pass 0 's/^preflight: ok/PREFLIGHT FAILED: x/')" arm64-mac full
+expect reject "DIT proof missing (arm64)"         "$(d=$(make x1 arm64-mac pass 0); rm "$d/dit.txt"; echo "$d")" arm64-mac full
+expect reject "DIT proof failed (arm64)"          "$(make x2 arm64-mac pass 0 's/^DIT proof: ok/DIT proof FAILED: x/')" arm64-mac full
+expect reject "DIT test skipped (arm64)"          "$(make x3 arm64-mac pass 0 's/^--- PASS: TestWithDataIndependentTiming/--- SKIP: TestWithDataIndependentTiming/')" arm64-mac full
+expect reject "DIT proof for another commit"      "$(make x4 arm64-mac pass 0 's/withDIT at .*/withDIT at 75939d59602318e8eb3561b150cf0944035a03b5/')" arm64-mac full
 expect reject "empty output"                      "$(d=$tmp/q; mkdir -p $d; : >$d/timing.txt; echo 'preflight: ok' >$d/machine.txt; echo $d)" arm64-mac full
 # Output format of the dual-rule harness (sila-core-primitives afea896, PR #7):
 # pooled and own-crop statistics on one line, an optional note line.

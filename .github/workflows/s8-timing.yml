@@ -32,7 +32,7 @@ concurrency:
 
 env:
   SILA_REPO: https://github.com/sila-network/sila-core-primitives.git
-  SILA_SHA: afea896d80544fa3a38fecb85b37683d434a2bb1
+  SILA_SHA: 086aa981ac42e7bd019eb55a35631d5d2921b3f3
   GO_VERSION: go1.25.14
   GO_SHA256_darwin_arm64: 5b26c0b6f308240fca2614fb02f622cfcc8c0cc3b69c78bba4845489a4590259
   GO_SHA256_linux_amd64: a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712
@@ -178,6 +178,11 @@ jobs:
           # Go >= 1.24 file is compiled in.
           go list -f '{{join .GoFiles " "}}' ./secp256k1 | tr ' ' '\n' | grep '^dit_' | tee -a "$OUT/go.txt"
           grep -qx dit_go124.go "$OUT/go.txt" || { echo "DIT wrapper not compiled in"; exit 1; }
+          # arm64: show on this CPU that PSTATE.DIT is set inside the
+          # function Sign and PublicKey use (scripts/dit_proof.sh).
+          if [ "$MACHINE" = arm64-mac ]; then
+            bash "$GITHUB_WORKSPACE/scripts/dit_proof.sh" "$src" "$OUT/dit.txt" || { echo "::error::DIT proof failed"; exit 1; }
+          fi
           echo "SRC=$src" >> "$GITHUB_ENV"
 
       - name: Timing measurement (${{ inputs.mode }})
