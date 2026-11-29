@@ -1,0 +1,14 @@
+S-8 evaluation — machine: amd64-baremetal, mode: full, SILA: 75939d59602318e8eb3561b150cf0944035a03b5
+timing_test.go:286: masked inverse         [production] t [1.21 0.49 -0.65 -0.15 -0.36 0.37 -0.31 0.05 0.19 -1.74]; control t [-0.01 0.13 -1.12 -1.30 -1.87 -1.07 -2.12 0.23 -0.09 -0.77] (bound 4.5, 10 runs)
+timing_test.go:307: masked inverse         verdict: pass
+timing_test.go:286: masked k·G             [production] t [-1.43 -82.81 -0.99 1.08 -0.02 -1.28 -0.09 0.62 0.31 -1.16]; control t [-1.70 -0.34 60.74 -0.42 -1.47 0.91 -1.06 0.01 0.19 0.19] (bound 4.5, 10 runs)
+timing_test.go:307: masked k·G             verdict: pass
+timing_test.go:286: Sign                   [production] t [-0.24 21.12 -1.05 0.45 0.29 0.46 1.60 -1.76 0.30 -1.41]; control t [0.26 1.13 2.96 -1.46 20.90 -33.24 -1.56 15.35 5.19 31.40] (bound 4.5, 10 runs)
+timing_test.go:307: Sign                   verdict: NOISY (control beyond the bound; the result does not count)
+timing_test.go:314: Sign: machine too noisy, control t [0.26 1.13 2.96 -1.46 20.90 -33.24 -1.56 15.35 5.19 31.40]; the result does not count
+timing_test.go:286: PublicKey              [production] t [1.79 -0.29 1.68 0.03 0.41 -0.89 0.15 0.02 2.21 1.29]; control t [-1.17 -2.12 -0.34 -1.91 1.28 -1.02 -0.09 -1.67 -1.79 0.19] (bound 4.5, 10 runs)
+timing_test.go:307: PublicKey              verdict: pass
+RESULT: DOES NOT COUNT / NOT PASSED
+ - Sign: NOISY (control beyond the bound; the result does not count)
+ - the timing command did not exit 0
+ - go test did not report ok

@@ -16,7 +16,7 @@ permissions:
 jobs:
   selftest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Script syntax
         run: |
-          bash -n runner/register.sh scripts/check_evidence.sh scripts/test_check_evidence.sh
+          bash -n runner/register.sh scripts/check_evidence.sh scripts/test_check_evidence.sh scripts/dit_proof.sh
           python3 -c "import yaml; [yaml.safe_load(open(f)) for f in ('runner/cloud-init-amd64.yaml', '.github/workflows/s8-timing.yml')]"
       - name: cloud-init embeds the current register.sh and no secret
         run: |
@@ -71,19 +71,30 @@ jobs:
           echo "macOS bash ok"
       - name: Evidence check accepts only complete passing runs
         run: bash scripts/test_check_evidence.sh
-      - name: Autonomous x86-64 server (signed endpoint, cloud-init, preflight)
+      - name: Autonomous x86-64 server (signed endpoint, two-phase cloud-init, run.sh)
         run: |
           python3 -m pip install --quiet --user "cryptography==44.0.3"
+          sudo apt-get install -y -qq cloud-init nftables caddy >/dev/null
+          sudo systemctl disable --now caddy >/dev/null 2>&1 || true
           cd autonomous
           bash -n run.sh endpoint.sh
-          python3 -m py_compile serve.py collect.py build_cloud_init.py
-          # Signed, read-only endpoint: only fresh requests signed with the
-          # collector key reach status, the file list or plain result files.
+          python3 -m py_compile serve.py collect.py build_cloud_init.py test_run.py
+          # Signed, read-only endpoint (+ unauthenticated /health = phase only).
           python3 -I test_autonomous.py
-          # cloud-init: built from this commit, no secret, SSH off, firewall 80/443 only.
+          # run.sh: phase-1 failures stop early and never pass; phase 2 only
+          # after phase 1; interruption resumes, never counts partial output.
+          python3 -I test_run.py
+          # The same with the REAL Go 1.25.14 download, checksum and go list
+          # at the approved SHA (as root: run.sh uses /var/cache).
+          sudo env PATH="$PATH" S8_REAL_GO=1 python3 -I test_run.py
+          # cloud-init: built from this commit; public keys only; phase 1 =
+          # stock boot (no reboot, no grub), provider firewalls off at boot,
+          # SSH key-only on 22, firewall 22/80/443; valid for cloud-init itself.
           key=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')
-          python3 -I build_cloud_init.py "$key" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/ci.yaml"
-          python3 - "$RUNNER_TEMP/ci.yaml" <<'PY'
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/owner" -C selftest
+          python3 -I build_cloud_init.py "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" > "$RUNNER_TEMP/ci.yaml"
+          cloud-init schema --config-file "$RUNNER_TEMP/ci.yaml"
+          python3 - "$RUNNER_TEMP/ci.yaml" "$RUNNER_TEMP/owner" <<'PY'
           import base64, re, sys, yaml
           text = open(sys.argv[1]).read()
           d = yaml.safe_load(text)
@@ -92,23 +103,54 @@ jobs:
                             ("/opt/sila-s8/endpoint.sh", "endpoint.sh"), ("/opt/sila-s8/check_evidence.sh", "../scripts/check_evidence.sh")]:
               assert base64.b64decode(files[path]["content"]) == open(src, "rb").read(), path
           plain = "\n".join(l for l in text.splitlines() if "encoding" not in l and not re.match(r"\s+content: [A-Za-z0-9+/=]{200,}$", l))
-          assert not re.search(r"ghp_|github_pat_|ghs_|BEGIN [A-Z ]*PRIVATE KEY|SCW[A-Z0-9]{17}|X-Auth-Token", plain), "secret-like text"
-          assert any("disable --now ssh.service ssh.socket" in c for c in d["runcmd"]), "SSH must be off"
-          assert "tcp dport { 80, 443 } accept" in files["/etc/nftables.conf"]["content"], "firewall"
-          assert "policy drop" in files["/etc/nftables.conf"]["content"], "default drop"
-          assert "ConditionKernelCommandLine=isolcpus=2" in files["/etc/systemd/system/sila-s8-measure.service"]["content"]
+          assert not re.search(r"ghp_|github_pat_|ghs_|BEGIN [A-Z ]*PRIVATE KEY|SCW[A-Z0-9]{17}|X-Auth-Token|Bearer", plain), "secret-like text"
+          priv = open(sys.argv[2]).read().split("\n")[1]
+          assert priv not in text, "owner private key leaked"
+          assert d["ssh_pwauth"] is False and len(d["ssh_authorized_keys"]) == 1 and d["ssh_authorized_keys"][0].startswith("ssh-ed25519 ")
+          assert "PasswordAuthentication no" in files["/etc/ssh/sshd_config.d/00-sila-s8.conf"]["content"]
+          assert any("ufw --force disable" in str(c) for c in d["bootcmd"]), "provider firewall must be off from boot"
+          nft = files["/etc/nftables.conf"]["content"]
+          assert "tcp dport { 22, 80, 443 } accept" in nft and "policy drop" in nft, "firewall"
+          cmds = "\n".join(map(str, d["runcmd"]))
+          assert not re.search(r"\breboot\b|update-grub|kexec", cmds) and not any("grub" in p for p in files), "phase 1 must not reboot or change boot"
+          assert "disable --now ssh" not in cmds, "SSH must stay on"
+          unit = files["/etc/systemd/system/sila-s8-measure.service"]["content"]
+          assert "After=cloud-final.service" in unit and "Slice=sila-s8.slice" in unit and "ConditionKernelCommandLine" not in unit
+          assert "TimeoutStartSec=6h" in unit
           assert "127.0.0.1" in base64.b64decode(files["/opt/sila-s8/serve.py"]["content"]).decode()
-          assert "TimeoutStartSec=6h" in files["/etc/systemd/system/sila-s8-measure.service"]["content"]
           assert "timeout --kill-after=60 5h ./scripts/timing_dedicated.sh" in base64.b64decode(files["/opt/sila-s8/run.sh"]["content"]).decode()
+          open("/tmp/nft.conf", "w").write(nft)
           print("cloud-init ok")
           PY
+          sudo nft -c -f /tmp/nft.conf && echo "nftables syntax ok"
+          # Real nftables in a network namespace + real Caddy in front of serve.py.
+          sudo env PATH="$PATH" bash test_network.sh "$RUNNER_TEMP/ci.yaml"
+          # An SSH private key or a malformed key is refused.
+          if python3 -I build_cloud_init.py "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner")" >/dev/null 2>&1; then echo "::error::private key accepted"; exit 1; fi
           # Provenance: a modified worktree is never embedded; an unknown commit is refused.
           echo "# local change" >> run.sh
-          python3 -I build_cloud_init.py "$key" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/ci2.yaml"
+          python3 -I build_cloud_init.py "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" > "$RUNNER_TEMP/ci2.yaml"
           python3 -c "import yaml,base64,sys; d=yaml.safe_load(open(sys.argv[1])); f={x['path']:x for x in d['write_files']}; assert b'local change' not in base64.b64decode(f['/opt/sila-s8/run.sh']['content'])" "$RUNNER_TEMP/ci2.yaml"
           git checkout -- run.sh
-          if python3 -I build_cloud_init.py "$key" 0000000000000000000000000000000000000000 >/dev/null 2>&1; then echo "::error::unknown lab commit accepted"; exit 1; fi
+          if python3 -I build_cloud_init.py "$key" 0000000000000000000000000000000000000000 "$(cat "$RUNNER_TEMP/owner.pub")" >/dev/null 2>&1; then echo "::error::unknown lab commit accepted"; exit 1; fi
           echo "provenance ok"
+          # arm64 bare metal (Vultr GH200): same cloud-init plus the DIT proof
+          # from this commit, without the x86-only msr-tools; valid schema.
+          python3 -I build_cloud_init.py --arch arm64 "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" > "$RUNNER_TEMP/ci-arm.yaml"
+          cloud-init schema --config-file "$RUNNER_TEMP/ci-arm.yaml"
+          python3 - "$RUNNER_TEMP/ci-arm.yaml" "$RUNNER_TEMP/ci.yaml" <<'PY'
+          import base64, sys, yaml
+          d = yaml.safe_load(open(sys.argv[1])); x = yaml.safe_load(open(sys.argv[2]))
+          f = {e["path"]: e for e in d["write_files"]}; fx = {e["path"]: e for e in x["write_files"]}
+          assert base64.b64decode(f["/opt/sila-s8/dit_proof.sh"]["content"]) == open("../scripts/dit_proof.sh", "rb").read(), "dit_proof.sh"
+          assert "/opt/sila-s8/dit_proof.sh" not in fx, "x64 must not carry dit_proof.sh"
+          assert "msr-tools" not in d["packages"] and "msr-tools" in x["packages"], "msr-tools only on x64"
+          for k in ("/opt/sila-s8/run.sh", "/opt/sila-s8/check_evidence.sh", "/etc/nftables.conf"):
+              assert f[k]["content"] == fx[k]["content"], k
+          assert d["ssh_pwauth"] is False and d["runcmd"] == x["runcmd"]
+          print("arm64 cloud-init ok")
+          PY
+          if python3 -I build_cloud_init.py --arch riscv64 "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" >/dev/null 2>&1; then echo "::error::unknown arch accepted"; exit 1; fi
       - name: Billing guard (reaper) logic
         run: |
           python3 -m py_compile autonomous/reaper.py
@@ -119,6 +161,20 @@ jobs:
           echo "reaper ok"
           python3 -m py_compile autonomous/vultr_reaper.py autonomous/vultr_provision.py
           python3 -I autonomous/test_vultr_reaper.py
+          python3 -I autonomous/test_vultr_provision.py
+          # Owner's decision: deletion is manual. The Vultr reaper workflow
+          # has no schedule (manual dispatch, dry run by default), and if run
+          # by hand it must not cut a valid measurement short (5 h bound +
+          # setup < 350 min). No other automatic deletion exists.
+          w=.github/workflows/s8-vultr-reaper.yml
+          grep -q -- '--probe-delete --max-age-min 350' $w
+          # Never scheduled while deletion is manual (owner's decision).
+          if grep -nE '^\s+schedule:|cron:' $w; then echo "::error::scheduled Vultr deletion"; exit 1; fi
+          grep -q '^  workflow_dispatch:' $w
+          grep -q 'default: true' $w
+          if ls .github/workflows | grep -q watchdog; then echo "::error::unexpected automatic-deletion workflow"; exit 1; fi
+          if grep -n 'DELETE' autonomous/vultr_provision.py | grep -v 'def delete\|call("DELETE", f"/bare-metals/{sid}")'; then echo "::error::unexpected deletion path in vultr_provision.py"; exit 1; fi
+          echo "Vultr: manual deletion, dormant reaper ok"
           python3 -m py_compile autonomous/scw_job.py
           python3 -I autonomous/test_scw_job.py
       - name: Autonomous run rejects a virtual machine (this runner) and never counts it
@@ -127,5 +183,149 @@ jobs:
           if sudo env SILA_S8_STATE="$t/state" SILA_S8_HOME="$t/home" bash autonomous/run.sh; then echo "::error::run.sh accepted a VM"; exit 1; fi
           grep -q 'PREFLIGHT FAILED: virtualization detected' "$t/state/out/machine.txt"
           sudo test -s "$t/state/out/SHA256SUMS"
-          if bash scripts/check_evidence.sh "$t/state/out" amd64-baremetal full 75939d59602318e8eb3561b150cf0944035a03b5 >/dev/null 2>&1; then echo "::error::evidence accepted"; exit 1; fi
+          if bash scripts/check_evidence.sh "$t/state/out" amd64-baremetal full d12685360fc59afff0fa683d9429e0c9db889e14 >/dev/null 2>&1; then echo "::error::evidence accepted"; exit 1; fi
           echo "VM rejected, evidence not accepted"
+
+  arm64-mac-dryrun:
+    # End-to-end dry run of the arm64-mac path on a GitHub-hosted macOS
+    # runner. It is a virtual machine, so it NEVER counts for S-8; the job
+    # checks that the evidence check rejects it. It exercises:
+    # - the Go download and checksum;
+    # - bash >= 4.4;
+    # - the SILA checkout at the approved SHA;
+    # - the DIT proof;
+    # - the unchanged timing script in trial mode (3,000 x 1);
+    # - check_evidence.sh.
+    # The SHA and the checksum are read from s8-timing.yml, so both jobs
+    # use the same values.
+    runs-on: macos-latest # Apple silicon (arm64)
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Same Go, SHA and bash as the timing workflow
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/s8-timing.yml
+          val() { sed -nE "s/^  $1: (.*)$/\1/p" "$wf"; }
+          echo "SILA_REPO=$(val SILA_REPO)" >> "$GITHUB_ENV"
+          echo "SILA_SHA=$(val SILA_SHA)" >> "$GITHUB_ENV"
+          gv=$(val GO_VERSION); want=$(val GO_SHA256_darwin_arm64)
+          [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]
+          file="$gv.darwin-arm64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "https://go.dev/dl/$file"
+          [ "$(shasum -a 256 "$RUNNER_TEMP/$file" | cut -d' ' -f1)" = "$want" ] || { echo "::error::Go checksum mismatch"; exit 1; }
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$file"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+          echo "GOFLAGS=-mod=readonly" >> "$GITHUB_ENV"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet bash >/dev/null
+          nb="$(brew --prefix)/bin/bash"
+          "$nb" -c '[ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -ge 44 ]'
+          echo "SILA_BASH=$nb" >> "$GITHUB_ENV"
+      - name: Dry run of the arm64-mac path (never evidence)
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"; src="$RUNNER_TEMP/sila"; mkdir -p "$out"
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 "$SILA_REPO" "$SILA_SHA" && git -C "$src" checkout -q FETCH_HEAD
+          [ "$(git -C "$src" rev-parse HEAD)" = "$SILA_SHA" ] && [ -z "$(git -C "$src" status --porcelain)" ] || { echo "::error::SILA checkout"; exit 1; }
+          {
+            echo "machine label: arm64-mac (GitHub-hosted dry run)"
+            echo "FEAT_DIT: $(sysctl -n hw.optional.arm.FEAT_DIT 2>/dev/null || echo unknown)"
+            echo "kern.hv_vmm_present: $(sysctl -n kern.hv_vmm_present 2>/dev/null || echo unknown)"
+            echo "cpu: $(sysctl -n machdep.cpu.brand_string)"
+            echo "preflight: ok"
+          } | tee "$out/machine.txt"
+          (cd "$src" && go list -f '{{join .GoFiles " "}}' ./secp256k1) | tr ' ' '\n' | grep -qx dit_go124.go || { echo "::error::DIT wrapper not compiled in"; exit 1; }
+          bash scripts/dit_proof.sh "$src" "$out/dit.txt"; dit=$?
+          if [ "$(sysctl -n hw.optional.arm.FEAT_DIT 2>/dev/null)" = 1 ] && [ "$dit" -ne 0 ]; then
+            echo "::error::FEAT_DIT is reported but the DIT proof failed"; exit 1
+          fi
+          (cd "$src" && caffeinate -dimsu "$SILA_BASH" ./scripts/timing_dedicated.sh 3000 1 2) 2>&1 | tee "$out/timing.txt"
+          echo "exit status: ${PIPESTATUS[0]}" | tee -a "$out/timing.txt"
+          grep -q "^commit: $SILA_SHA\$" "$out/timing.txt" && grep -q '^working tree: clean$' "$out/timing.txt" || { echo "::error::script did not record the SHA"; exit 1; }
+          n=$(grep -cE 'timing_test\.go:[0-9]+: +(masked inverse|masked k·G|Sign|PublicKey) +verdict: TRIAL' "$out/timing.txt")
+          [ "$n" -eq 4 ] || { echo "::error::expected 4 TRIAL verdicts, got $n"; exit 1; }
+          if bash scripts/check_evidence.sh "$out" arm64-mac full "$SILA_SHA" >/dev/null; then echo "::error::a VM trial was accepted"; exit 1; fi
+          grep -q 'virtual machine not excluded' "$out/evaluation.txt" || [ "$(sysctl -n kern.hv_vmm_present)" = 0 ] || { echo "::error::VM not reported"; exit 1; }
+          grep -q 'TRIAL' "$out/evaluation.txt" || { echo "::error::TRIAL not reported"; exit 1; }
+          cat "$out/evaluation.txt"
+          echo "dry run complete: path works end to end; this VM trial was rejected as required (DIT proof exit $dit)"
+
+  arm64-linux-dryrun:
+    # Functional dry run of the arm64-baremetal path on a GitHub-hosted Linux
+    # ARM64 runner (free; a virtual machine, so it NEVER counts for S-8: the
+    # job checks that the evidence check rejects it). With the real tools:
+    # - the Go linux-arm64 download, checked against run.sh's own checksum;
+    # - the SILA checkout at run.sh's SHA and the DIT wrapper check;
+    # - dit_proof.sh (the file run.sh embeds) on this CPU;
+    # - the unchanged timing script in trial mode (3,000 x 1);
+    # - check_evidence.sh arm64-baremetal, which must reject the run.
+    # Official measurements run only on approved bare metal (README).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Same Go and SHA as run.sh
+        run: |
+          set -euo pipefail
+          val() { sed -nE "s/^$1=([^ ]*).*/\1/p" autonomous/run.sh; }
+          echo "SILA_REPO=$(val SILA_REPO)" >> "$GITHUB_ENV"
+          echo "SILA_SHA=$(val SILA_SHA)" >> "$GITHUB_ENV"
+          gv=$(val GO_VERSION); want=$(val GO_SHA256_ARM64)
+          [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ]
+          file="$gv.linux-arm64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "https://go.dev/dl/$file"
+          [ "$(sha256sum "$RUNNER_TEMP/$file" | cut -d' ' -f1)" = "$want" ] || { echo "::error::Go checksum differs from run.sh"; exit 1; }
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$file"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+          echo "GOFLAGS=-mod=readonly" >> "$GITHUB_ENV"
+      - name: Dry run of the arm64-baremetal path (never evidence)
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"; src="$RUNNER_TEMP/sila"; mkdir -p "$out"
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 "$SILA_REPO" "$SILA_SHA" && git -C "$src" checkout -q FETCH_HEAD
+          [ "$(git -C "$src" rev-parse HEAD)" = "$SILA_SHA" ] && [ -z "$(git -C "$src" status --porcelain)" ] || { echo "::error::SILA checkout"; exit 1; }
+          virt=$(systemd-detect-virt 2>/dev/null || true)
+          {
+            echo "machine label: arm64-baremetal"
+            echo "virtualization (systemd-detect-virt): $virt"
+            echo "cpu: $(lscpu | sed -nE 's/^(Vendor ID|Model name): +//p' | paste -sd' ')"
+            echo "dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)"
+            echo "arm64 frequency: not controlled (GitHub-hosted dry run)"
+            echo "preflight: ok"
+          } | tee "$out/machine.txt"
+          (cd "$src" && go list -f '{{join .GoFiles " "}}' ./secp256k1) | tr ' ' '\n' | grep -qx dit_go124.go || { echo "::error::DIT wrapper not compiled in"; exit 1; }
+          dit=0; bash scripts/dit_proof.sh "$src" "$out/dit.txt" || dit=$?
+          if grep -qw dit /proc/cpuinfo; then
+            [ "$dit" -eq 0 ] || { echo "::error::the CPU reports dit but the DIT proof failed"; exit 1; }
+          else
+            # No FEAT_DIT visible (e.g. a VM that hides it): the proof must fail closed.
+            [ "$dit" -ne 0 ] || { echo "::error::DIT proof passed without the dit flag"; exit 1; }
+          fi
+          (cd "$src" && ./scripts/timing_dedicated.sh 3000 1 2) 2>&1 | tee "$out/timing.txt"
+          echo "exit status: ${PIPESTATUS[0]}" | tee -a "$out/timing.txt"
+          grep -q "^commit: $SILA_SHA\$" "$out/timing.txt" && grep -q '^working tree: clean$' "$out/timing.txt" || { echo "::error::script did not record the SHA"; exit 1; }
+          grep -qE 'go version go1\.[0-9.]+ linux/arm64' "$out/timing.txt" || { echo "::error::not a linux/arm64 build"; exit 1; }
+          n=$(grep -cE 'timing_test\.go:[0-9]+: +(masked inverse|masked k·G|Sign|PublicKey) +verdict: TRIAL' "$out/timing.txt")
+          [ "$n" -eq 4 ] || { echo "::error::expected 4 TRIAL verdicts, got $n"; exit 1; }
+          if bash scripts/check_evidence.sh "$out" arm64-baremetal full "$SILA_SHA" >/dev/null; then echo "::error::a VM trial was accepted"; exit 1; fi
+          cat "$out/evaluation.txt"
+          grep -q 'TRIAL' "$out/evaluation.txt" || { echo "::error::TRIAL not reported"; exit 1; }
+          [ "$virt" = none ] || grep -q 'virtualization not excluded' "$out/evaluation.txt" || { echo "::error::VM not reported"; exit 1; }
+          grep -qw dit /proc/cpuinfo || grep -q 'DIT not shown enabled' "$out/evaluation.txt" || { echo "::error::missing DIT not reported"; exit 1; }
+          grep -qw dit /proc/cpuinfo || grep -q 'FEAT_DIT not reported available' "$out/evaluation.txt" || { echo "::error::FEAT_DIT no not reported"; exit 1; }
+          # The same run is also rejected under the other labels.
+          for l in amd64-baremetal arm64-mac; do
+            if bash scripts/check_evidence.sh "$out" "$l" full "$SILA_SHA" >/dev/null; then echo "::error::accepted as $l"; exit 1; fi
+          done
+          # Simulated arm64 cases of run.sh (frequency control, DIT gates) on arm64 itself.
+          python3 -I autonomous/test_run.py 2>&1 | grep -E '^(ok|BAD) +(arm64|unsupported)|^failures'
+          [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "::error::test_run.py failed on arm64"; exit 1; }
+          echo "dry run complete: DIT proof exit $dit (CPU dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)); this VM trial was rejected as required"

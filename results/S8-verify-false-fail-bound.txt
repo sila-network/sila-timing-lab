@@ -1,0 +1,15 @@
+== Part 1: P(false FAIL) = 2 (q/2)^10 [(1-q)^10 + 10 q (1-q)^9]
+maximum 2.2286e-08 at q = 0.5462; per machine (4 paths, union bound) <= 8.91e-08
+  q = 0.050: old rule 2(q/2)^10 = 1.91e-16; with quiet own control 1.74e-16
+  q = 0.200: old rule 2(q/2)^10 = 2.00e-10; with quiet own control 7.52e-11
+  q = 0.500: old rule 2(q/2)^10 = 1.91e-06; with quiet own control 2.05e-08
+  q = 0.546: old rule 2(q/2)^10 = 4.60e-06; with quiet own control 2.23e-08
+  q = 0.630: old rule 2(q/2)^10 = 1.92e-05; with quiet own control 1.67e-08
+  q = 0.750: old rule 2(q/2)^10 = 1.10e-04; with quiet own control 3.25e-09
+  q = 0.900: old rule 2(q/2)^10 = 6.81e-04; with quiet own control 6.20e-12
+
+== Part 2: assumptions on the null, 1000 repetitions x (test run + control run), 200000 samples
+two-point  q test 0.643 control 0.624 | sign +629 -638 (z = -0.25) | blocks vs Binomial(10, 0.633): chi2 = 2.8 on 5 dof | corr(test, control excursions) = +0.008
+           P(false FAIL) at the measured q: 1.63e-08
+bimodal-50 q test 0.160 control 0.148 | sign +156 -152 (z = +0.23) | blocks vs Binomial(10, 0.154): chi2 = 4.5 on 3 dof | corr(test, control excursions) = +0.041
+           P(false FAIL) at the measured q: 7.76e-12

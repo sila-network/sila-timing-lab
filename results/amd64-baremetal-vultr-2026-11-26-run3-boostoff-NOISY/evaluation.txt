@@ -1,0 +1,18 @@
+S-8 evaluation — machine: amd64-baremetal, mode: full, SILA: 75939d59602318e8eb3561b150cf0944035a03b5
+timing_test.go:286: masked inverse         [production] t [0.38 -1.98 0.02 -0.92 0.36 1.16 -0.61 -1.05 0.87 -1.09]; control t [0.48 -1.85 -0.26 0.88 0.79 0.68 0.26 -0.04 0.31 0.24] (bound 4.5, 10 runs)
+timing_test.go:307: masked inverse         verdict: pass
+timing_test.go:286: masked k·G             [production] t [-1.41 0.33 -0.07 1.35 1.91 23.71 -0.63 29.60 -0.65 -0.20]; control t [-1.16 -1.82 -0.71 -1.12 1.68 13.38 12.13 -0.17 -2.26 0.83] (bound 4.5, 10 runs)
+timing_test.go:307: masked k·G             verdict: NOISY (control beyond the bound; the result does not count)
+timing_test.go:314: masked k·G: machine too noisy, control t [-1.16 -1.82 -0.71 -1.12 1.68 13.38 12.13 -0.17 -2.26 0.83]; the result does not count
+timing_test.go:286: Sign                   [production] t [-0.95 2.55 -0.28 1.40 1.48 5.41 2.16 0.40 0.03 -7.94]; control t [0.68 0.72 -4.77 0.54 6.04 -0.21 0.47 1.47 1.43 0.25] (bound 4.5, 10 runs)
+timing_test.go:307: Sign                   verdict: NOISY (control beyond the bound; the result does not count)
+timing_test.go:314: Sign: machine too noisy, control t [0.68 0.72 -4.77 0.54 6.04 -0.21 0.47 1.47 1.43 0.25]; the result does not count
+timing_test.go:286: PublicKey              [production] t [1.01 0.89 0.21 1.33 1.52 -0.15 0.24 0.17 -1.44 0.12]; control t [-0.67 1.11 -1.02 1.62 -0.23 -1.18 -0.12 10.52 0.31 -23.51] (bound 4.5, 10 runs)
+timing_test.go:307: PublicKey              verdict: NOISY (control beyond the bound; the result does not count)
+timing_test.go:314: PublicKey: machine too noisy, control t [-0.67 1.11 -1.02 1.62 -0.23 -1.18 -0.12 10.52 0.31 -23.51]; the result does not count
+RESULT: DOES NOT COUNT / NOT PASSED
+ - masked k·G: NOISY (control beyond the bound; the result does not count)
+ - Sign: NOISY (control beyond the bound; the result does not count)
+ - PublicKey: NOISY (control beyond the bound; the result does not count)
+ - the timing command did not exit 0
+ - go test did not report ok

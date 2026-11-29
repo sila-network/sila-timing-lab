@@ -1,0 +1,109 @@
+diff --git a/secp256k1/timing_test.go b/secp256k1/timing_test.go
+index 4ddad38..ad80a6b 100644
+--- a/secp256k1/timing_test.go
++++ b/secp256k1/timing_test.go
+@@ -63,6 +63,29 @@ func crop(x []float64, keep float64) []float64 {
+ 	return out
+ }
+ 
++// cropPooled keeps, in both classes, the samples at or below the
++// keep-percentile of the two classes together. keep >= 1 keeps all.
++func cropPooled(a, b []float64, keep float64) ([]float64, []float64) {
++	if keep >= 1 {
++		return append([]float64(nil), a...), append([]float64(nil), b...)
++	}
++	s := append(append([]float64(nil), a...), b...)
++	sort.Float64s(s)
++	limit := s[int(float64(len(s))*keep)]
++	x, y := a[:0:0], b[:0:0]
++	for _, v := range a {
++		if v <= limit {
++			x = append(x, v)
++		}
++	}
++	for _, v := range b {
++		if v <= limit {
++			y = append(y, v)
++		}
++	}
++	return x, y
++}
++
+ // measureClassesSigned returns the Welch t statistic with the largest
+ // magnitude over the cropping levels, keeping its sign (a's mean minus b's).
+ func measureClassesSigned(samples int, load func(class, i int), run func()) float64 {
+@@ -74,10 +97,18 @@ func measureClassesSigned(samples int, load func(class, i int), run func()) floa
+ // over the cropping levels, including the uncropped samples (a leak that
+ // only affects the slowest observations of one class is removed by every
+ // crop; TestTimingDetectorTailLeak is the negative control).
++//
++// Both classes are cropped at ONE threshold, the keep-percentile of the
++// pooled samples (as dudect does). Cropping each class at its own
++// percentile makes the threshold itself a random, class-specific quantity
++// that Welch's variance does not account for: when the timing distribution
++// has several modes (interrupts, frequency steps) and a mode boundary lies
++// near a crop level, identical classes give |t| far beyond 4.5 with a
++// random sign (TestTimingDetectorBimodalNull; S-8 Vultr runs 1 and 3).
+ func maxAbsWelch(a, b []float64) float64 {
+ 	best := 0.0
+ 	for _, keep := range []float64{0.5, 0.75, 0.9, 1} {
+-		tv := welchT(crop(a, keep), crop(b, keep))
++		tv := welchT(cropPooled(a, b, keep))
+ 		if math.Abs(tv) > math.Abs(best) {
+ 			best = tv
+ 		}
+@@ -369,3 +400,54 @@ func TestTimingDetectorTailLeak(t *testing.T) {
+ 		t.Fatalf("false positive on identical distributions: |t| = %.2f", v)
+ 	}
+ }
++
++// TestTimingDetectorBimodalNull is the false-positive control for a
++// multimodal timing distribution: both classes come from the SAME mixture
++// (fast mode, and a slow mode holding 50 %, 25 % or 10 % of the samples,
++// boundaries at the crop levels), interleaved at random. No difference
++// exists, so |t| must stay within the bound in every trial.
++func TestTimingDetectorBimodalNull(t *testing.T) {
++	rng := rand.New(rand.NewSource(26))
++	const n = 200000
++	for _, slow := range []float64{0.5, 0.25, 0.1} {
++		for trial := 0; trial < 8; trial++ {
++			var a, b []float64
++			for i := 0; i < n; i++ {
++				v := 36000 + rng.NormFloat64()*300
++				if rng.Float64() < slow {
++					v = 40000 + rng.NormFloat64()*300
++				}
++				if rng.Intn(2) == 0 {
++					a = append(a, v)
++				} else {
++					b = append(b, v)
++				}
++			}
++			if v := maxAbsWelch(a, b); math.Abs(v) > 4.5 {
++				t.Fatalf("slow share %.2f, trial %d: false positive |t| = %.2f", slow, trial, math.Abs(v))
++			}
++		}
++	}
++}
++
++// TestTimingDetectorShift: a real 10 ns difference on the same bimodal
++// distribution must still be detected after the pooled crop.
++func TestTimingDetectorShift(t *testing.T) {
++	rng := rand.New(rand.NewSource(27))
++	const n = 200000
++	var a, b []float64
++	for i := 0; i < n; i++ {
++		v := 36000 + rng.NormFloat64()*300
++		if rng.Float64() < 0.25 {
++			v = 40000 + rng.NormFloat64()*300
++		}
++		if rng.Intn(2) == 0 {
++			a = append(a, v+10)
++		} else {
++			b = append(b, v)
++		}
++	}
++	if v := maxAbsWelch(a, b); math.Abs(v) <= 4.5 {
++		t.Fatalf("10 ns difference not detected: |t| = %.2f", math.Abs(v))
++	}
++}

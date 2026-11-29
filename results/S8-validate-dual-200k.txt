@@ -1,0 +1,41 @@
+== NULL (identical classes), 200000 samples per measurement, 1000 runs each
+distribution    own: runs>4.5  P(NOISY)  max|t| |  pooled: runs>4.5  95% upper  P(NOISY)  max|t|
+unimodal               0.0000    0.0000     3.3 |            0.0000     0.0030    0.0004     2.7
+bimodal-50             0.1670    0.5166    10.9 |            0.0000     0.0030    0.0004     3.0
+bimodal-25             0.0770    0.1769    11.6 |            0.0000     0.0030    0.0004     3.1
+heavy-tail             0.0000    0.0000     3.9 |            0.0000     0.0030    0.0004     3.0
+ticks-7.5ns            0.0000    0.0000     2.8 |            0.0000     0.0030    0.0004     2.8
+two-point              0.6190    0.9989   318.5 |            0.0000     0.0030    0.0004     2.4
+
+== POWER (real leaks), 100 runs each: q = runs with t > 4.5 in the leak's direction; P(FAIL) = q^10
+leak                                           own q own P(FAIL) | pooled q pooled P(FAIL) | own null rate  (dual: own branch also needs its control quiet, P = (1-r)^10 + 10 r (1-r)^9 for the null rate r)
+unimodal shift 2 ns                             0.00       0.000 |     0.00          0.000 |        0.0000
+unimodal shift 3 ns                             0.03       0.000 |     0.00          0.000 |        0.0000
+unimodal shift 5 ns                             0.49       0.001 |     0.12          0.000 |        0.0000
+unimodal shift 10 ns                            1.00       1.000 |     1.00          1.000 |        0.0000
+bimodal-25 shift 3 ns                           0.18       0.000 |     0.00          0.000 |        0.0770
+bimodal-25 shift 5 ns                           0.44       0.000 |     0.01          0.000 |        0.0770
+bimodal-25 shift 10 ns                          1.00       1.000 |     0.97          0.737 |        0.0770
+ticks-7.5ns shift 1 ns                          0.91       0.389 |     0.91          0.389 |        0.0000
+ticks-7.5ns shift 2 ns                          1.00       1.000 |     1.00          1.000 |        0.0000
+heavy-tail shift 5 ns                           0.53       0.002 |     0.03          0.000 |        0.0000
+heavy-tail shift 10 ns                          1.00       1.000 |     0.99          0.904 |        0.0000
+unimodal rare-slow 300 ns x 5 %                 1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-slow 300 ns x 1 %                 0.00       0.000 |     0.00          0.000 |        0.0000
+unimodal rare-slow 1000 ns x 1 %                1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-slow 3000 ns x 0.1 %              0.00       0.000 |     0.00          0.000 |        0.0000
+unimodal rare-slow 10000 ns x 0.1 %             0.99       0.904 |     0.99          0.904 |        0.0000
+unimodal rare-fast 300 ns x 5 %                 1.00       1.000 |     1.00          1.000 |        0.0000
+unimodal rare-fast 300 ns x 1 %                 0.13       0.000 |     0.00          0.000 |        0.0000
+unimodal rare-fast 1000 ns x 1 %                1.00       1.000 |     1.00          1.000 |        0.0000
+bimodal-25 rare-slow 1000 ns x 1 %              0.69       0.024 |     0.82          0.137 |        0.0770
+heavy-tail rare-slow 1000 ns x 1 %              0.18       0.000 |     0.00          0.000 |        0.0000
+
+== ADOPTED RULE (dual) under the NULL: pooled FAIL, or own-crop FAIL with a quiet own-crop control; NOISY on pooled control
+distribution    P(false FAIL)  P(false NOISY) (95% upper) |  old rule P(false NOISY)
+unimodal             1.15e-28                      0.0004 |                   0.0000
+bimodal-50           1.59e-11                      0.0004 |                   0.5166
+bimodal-25           1.18e-14                      0.0004 |                   0.1769
+heavy-tail           1.15e-28                      0.0004 |                   0.0000
+ticks-7.5ns          1.15e-28                      0.0004 |                   0.0000
+two-point            1.79e-08                      0.0004 |                   0.9989

@@ -13,19 +13,41 @@ set -o pipefail # no -u: also runs under macOS bash 3.2
 dir=$1 machine=$2 mode=$3 sha=$4
 t="$dir/timing.txt" m="$dir/machine.txt"
 problems=()
-need() { grep -qE "$1" "$2" || problems+=("$3"); }
+need() { grep -qsE "$1" "$2" || problems+=("$3"); }
 
 [ -s "$t" ] || problems+=("no timing output")
 need "^commit: $sha\$" "$t" "commit line does not match $sha"
 need '^working tree: clean$' "$t" "working tree not reported clean"
 need 'go version go1\.(2[4-9]|[3-9][0-9])' "$t" "Go older than 1.24 (DIT not enabled)"
 need '^preflight: ok$' "$m" "preflight did not pass"
+# PSTATE.DIT shown set on the measuring CPU, for the measured commit
+# (scripts/dit_proof.sh): required for every arm64 machine.
+need_dit() {
+	local d="$dir/dit.txt"
+	need '^DIT proof: ok$' "$d" "DIT not shown enabled (dit.txt)"
+	need '^--- PASS: TestWithDataIndependentTiming' "$d" "DIT test did not pass on this CPU"
+	need '^--- PASS: TestDITPanic' "$d" "DIT panic test did not pass on this CPU"
+	need "^-- 2\. secret work inside withDIT at $sha\$" "$d" "DIT proof not made for $sha"
+	grep -q -- '--- SKIP' "$d" 2>/dev/null && problems+=("DIT test skipped (no FEAT_DIT)")
+}
 case "$machine" in
 arm64-mac)
 	need '^FEAT_DIT: 1$' "$t" "FEAT_DIT not reported available"
-	need '^kern.hv_vmm_present: 0$' "$m" "virtual machine not excluded" ;;
+	need '^kern.hv_vmm_present: 0$' "$m" "virtual machine not excluded"
+	need_dit ;;
+arm64-baremetal)
+	need '^machine label: arm64-baremetal$' "$m" "machine.txt is not from an arm64-baremetal run"
+	need '^virtualization \(systemd-detect-virt\): none$' "$m" "virtualization not excluded"
+	need '^FEAT_DIT: yes' "$t" "FEAT_DIT not reported available"
+	need 'go version go1\.[0-9.]+ linux/arm64' "$t" "not a linux/arm64 build"
+	need '^arm64 frequency: ' "$m" "arm64 frequency control not recorded"
+	need_dit ;;
 amd64-baremetal)
-	need '^virtualization \(systemd-detect-virt\): none$' "$m" "virtualization not excluded" ;;
+	need '^machine label: amd64-baremetal$' "$m" "machine.txt is not from an amd64-baremetal run"
+	need '^virtualization \(systemd-detect-virt\): none$' "$m" "virtualization not excluded"
+	need 'go version go1\.[0-9.]+ linux/amd64' "$t" "not a linux/amd64 build" ;;
+*)
+	problems+=("unknown machine label $machine") ;;
 esac
 
 paths=("masked inverse" "masked k·G" "Sign" "PublicKey")
