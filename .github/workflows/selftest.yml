@@ -302,8 +302,13 @@ jobs:
             echo "preflight: ok"
           } | tee "$out/machine.txt"
           (cd "$src" && go list -f '{{join .GoFiles " "}}' ./secp256k1) | tr ' ' '\n' | grep -qx dit_go124.go || { echo "::error::DIT wrapper not compiled in"; exit 1; }
-          bash scripts/dit_proof.sh "$src" "$out/dit.txt"; dit=$?
-          if grep -qw dit /proc/cpuinfo && [ "$dit" -ne 0 ]; then echo "::error::the CPU reports dit but the DIT proof failed"; exit 1; fi
+          dit=0; bash scripts/dit_proof.sh "$src" "$out/dit.txt" || dit=$?
+          if grep -qw dit /proc/cpuinfo; then
+            [ "$dit" -eq 0 ] || { echo "::error::the CPU reports dit but the DIT proof failed"; exit 1; }
+          else
+            # No FEAT_DIT visible (e.g. a VM that hides it): the proof must fail closed.
+            [ "$dit" -ne 0 ] || { echo "::error::DIT proof passed without the dit flag"; exit 1; }
+          fi
           (cd "$src" && ./scripts/timing_dedicated.sh 3000 1 2) 2>&1 | tee "$out/timing.txt"
           echo "exit status: ${PIPESTATUS[0]}" | tee -a "$out/timing.txt"
           grep -q "^commit: $SILA_SHA\$" "$out/timing.txt" && grep -q '^working tree: clean$' "$out/timing.txt" || { echo "::error::script did not record the SHA"; exit 1; }
@@ -314,6 +319,8 @@ jobs:
           cat "$out/evaluation.txt"
           grep -q 'TRIAL' "$out/evaluation.txt" || { echo "::error::TRIAL not reported"; exit 1; }
           [ "$virt" = none ] || grep -q 'virtualization not excluded' "$out/evaluation.txt" || { echo "::error::VM not reported"; exit 1; }
+          grep -qw dit /proc/cpuinfo || grep -q 'DIT not shown enabled' "$out/evaluation.txt" || { echo "::error::missing DIT not reported"; exit 1; }
+          grep -qw dit /proc/cpuinfo || grep -q 'FEAT_DIT not reported available' "$out/evaluation.txt" || { echo "::error::FEAT_DIT no not reported"; exit 1; }
           # The same run is also rejected under the other labels.
           for l in amd64-baremetal arm64-mac; do
             if bash scripts/check_evidence.sh "$out" "$l" full "$SILA_SHA" >/dev/null; then echo "::error::accepted as $l"; exit 1; fi
