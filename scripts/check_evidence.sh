@@ -13,7 +13,7 @@ set -o pipefail # no -u: also runs under macOS bash 3.2
 dir=$1 machine=$2 mode=$3 sha=$4
 t="$dir/timing.txt" m="$dir/machine.txt"
 problems=()
-need() { grep -qE "$1" "$2" || problems+=("$3"); }
+need() { grep -qsE "$1" "$2" || problems+=("$3"); }
 
 [ -s "$t" ] || problems+=("no timing output")
 need "^commit: $sha\$" "$t" "commit line does not match $sha"
@@ -23,7 +23,13 @@ need '^preflight: ok$' "$m" "preflight did not pass"
 case "$machine" in
 arm64-mac)
 	need '^FEAT_DIT: 1$' "$t" "FEAT_DIT not reported available"
-	need '^kern.hv_vmm_present: 0$' "$m" "virtual machine not excluded" ;;
+	need '^kern.hv_vmm_present: 0$' "$m" "virtual machine not excluded"
+	# PSTATE.DIT shown set on this CPU, for the measured commit (dit_proof.sh).
+	d="$dir/dit.txt"
+	need '^DIT proof: ok$' "$d" "DIT not shown enabled (dit.txt)"
+	need '^--- PASS: TestWithDataIndependentTiming' "$d" "DIT test did not pass on this CPU"
+	need "^-- 2\. secret work inside withDIT at $sha\$" "$d" "DIT proof not made for $sha"
+	grep -q -- '--- SKIP' "$d" 2>/dev/null && problems+=("DIT test skipped (no FEAT_DIT)") ;;
 amd64-baremetal)
 	need '^virtualization \(systemd-detect-virt\): none$' "$m" "virtualization not excluded" ;;
 esac
