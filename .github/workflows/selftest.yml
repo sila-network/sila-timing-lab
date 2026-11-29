@@ -181,7 +181,7 @@ jobs:
     # - check_evidence.sh.
     # The SHA and the checksum are read from s8-timing.yml, so both jobs
     # use the same values.
-    runs-on: macos-14
+    runs-on: macos-latest # Apple silicon (arm64)
     timeout-minutes: 30
     defaults:
       run:
