@@ -18,7 +18,7 @@ import threading
 
 here = os.path.dirname(os.path.abspath(__file__))
 now = dt.datetime.now(dt.timezone.utc)
-st = {"servers": [], "avail": True, "posts": [], "deletes": [], "health": None, "server": None}
+st = {"servers": [], "avail": True, "avail_arm": False, "os": [{"id": 2284, "name": "Ubuntu 24.04 LTS x64", "arch": "x64", "family": "ubuntu"}], "posts": [], "deletes": [], "health": None, "server": None}
 
 
 class Mock(http.server.BaseHTTPRequestHandler):
@@ -48,9 +48,14 @@ class Mock(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"bare_metal": st["server"]}) if st["server"] else self.send(404, {"error": "not found"})
         if p.startswith("/plans-metal"):
             return self.send(200, {"plans_metal": [{"id": "vbm-6c-32gb-amd", "cpu_model": "EPYC 4245P", "hourly_cost": 0.41,
-                                                    "monthly_cost": 295, "cpu_cores": 6, "cpu_threads": 12, "ram": 32768, "locations": ["ewr"]}]})
+                                                    "monthly_cost": 295, "cpu_cores": 6, "cpu_threads": 12, "ram": 32768, "locations": ["ewr"]},
+                                                   {"id": "vbm-72c-480gb-gh200-gpu", "cpu_model": st.get("gh200_cpu", "Grace Neoverse V2"), "hourly_cost": 1.99,
+                                                    "monthly_cost": 1450, "cpu_cores": 72, "cpu_threads": 72, "ram": 491520, "locations": []}]})
+        if p.startswith("/os"):
+            return self.send(200, {"os": st["os"]})
         if p.startswith("/regions/"):
-            return self.send(200, {"available_plans": ["vbm-6c-32gb-amd"] if st["avail"] else []})
+            return self.send(200, {"available_plans": (["vbm-6c-32gb-amd"] if st["avail"] else []) +
+                                                     (["vbm-72c-480gb-gh200-gpu"] if st["avail_arm"] else [])})
         if p.startswith("/bare-metals"):
             return self.send(200, {"bare_metals": st["servers"]})
         if p.startswith("/account"):
@@ -99,6 +104,9 @@ def run(*args):
 create = ["create", "--region", "ewr", "--lab-sha", lab, "--pubkey", collector, "--ssh-pubkey", pub]
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2")
 expect("approval below the 6 h worst case ($2.46): refused, nothing created", (rc != 0, posts), (True, 0))
+for bad in ("nan", "inf", "-1", "0", "", "3usd"):
+    rc, out, posts = run(*create, "--approved", f"vbm-6c-32gb-amd@ewr@{bad}", "--max-hours", "2")
+    expect(f"approval limit {bad!r}: refused, nothing created", (rc != 0, posts), (True, 0))
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ams@3")
 expect("approval for another region: refused, nothing created", (rc != 0, posts), (True, 0))
 A = ["--approved", "vbm-6c-32gb-amd@ewr@3"]
@@ -123,6 +131,7 @@ expect("request: plan, label, guard tag", (path, body["plan"], body["label"], "s
 expect("request: delete-after = creation + 5 h 50 min", abs(deadline - (now.timestamp() + 350 * 60)) < 120, True)
 expect("request: cloud-init carries the SSH public key, no private key, no API key",
        ("ssh-ed25519 AAAAC3Nza" in ud, "PRIVATE KEY" in ud, "vk-secret" in json.dumps(body)), (True, False, False))
+expect("x64 request: Ubuntu image 2284, msr-tools, no dit_proof.sh", (body["os_id"], "msr-tools" in ud, "dit_proof" in ud), (2284, True, False))
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2")
 expect("$2 approval with the default 6 h ceiling ($2.46): refused", (rc != 0, posts), (True, 0))
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2", "--max-hours", "4")
@@ -192,6 +201,51 @@ st["server"] = None
 expect("check: server gone -> exit 4", chk()[0], 4)
 p = subprocess.run([sys.executable, "-I", os.path.join(here, "vultr_provision.py"), "quote"],
                    env={**os.environ, "S8_HEALTH_URL": "http://attacker.example/{ip}"}, capture_output=True, text=True)
+# arm64 bare metal: Vultr GH200 (Grace Neoverse V2, FEAT_DIT), $1.99/h.
+GH = "vbm-72c-480gb-gh200-gpu"
+ARM64_OS = {"id": 9999, "name": "Ubuntu 24.04 LTS arm64", "arch": "arm64", "family": "ubuntu"}
+carm = ["create", "--plan", GH, "--region", "ewr", "--lab-sha", lab, "--pubkey", collector, "--ssh-pubkey", pub]
+rc, out, posts = run("quote", "--plan", GH, "--region", "ewr")
+expect("arm64 quote: reads plan and availability, creates nothing", (rc, "Grace Neoverse V2" in out, "available now in: none" in out, posts), (0, True, True, 0))
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@12")
+expect("arm64: not available -> refused, nothing created", (rc != 0, posts), (True, 0))
+st["avail_arm"] = True
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@12")
+expect("arm64: 6 h worst case $11.94 > budget $10 -> refused even with a $12 approval", (rc != 0, "budget" in out, posts), (True, True, 0))
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@5", "--max-hours", "3")
+expect("arm64: approval $5 below the 3 h worst case $5.97 -> refused", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*carm, "--approved", "vbm-6c-32gb-amd@ewr@6", "--max-hours", "3")
+expect("arm64: approval for the AMD plan does not cover GH200", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@6", "--max-hours", "3")
+expect("arm64: no Ubuntu 24.04 arm64 image listed -> refused, nothing created", (rc != 0, "arm64 image" in out, posts), (True, True, 0))
+st["os"].append(dict(ARM64_OS, id=9998, name="Ubuntu 24.04 LTS aarch64 (alt)"))
+st["os"].append(ARM64_OS)
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@6", "--max-hours", "3")
+expect("arm64: two candidate arm64 images -> refused (never guesses)", (rc != 0, posts), (True, 0))
+st["os"].pop(1)
+st["gh200_cpu"] = "Ampere Altra"
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@6", "--max-hours", "3")
+expect("arm64: plan reports another CPU -> refused", (rc != 0, "not Grace" in out, posts), (True, True, 0))
+del st["gh200_cpu"]
+rc, out, posts = run("create", "--plan", "vbm-24c-256gb-amd", "--region", "ewr", "--lab-sha", lab, "--pubkey", collector,
+                     "--ssh-pubkey", pub, "--approved", "vbm-24c-256gb-amd@ewr@6")
+expect("plan outside PLANS: refused by the CLI", (rc != 0, posts), (True, 0))
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@6", "--max-hours", "3")
+expect("arm64: all conditions met -> exactly one server", (rc, posts), (0, 1))
+path, body, headers = st["posts"][0]
+ud = base64.b64decode(body["user_data"]).decode()
+dl = int([t for t in body["tags"] if t.startswith("sila-s8-delete-after=")][0].split("=")[1])
+expect("arm64 request: GH200 plan, the listed arm64 image, arm64 label, guard tag",
+       (body["plan"], body["os_id"], body["label"], "sila-s8" in body["tags"]), (GH, 9999, "sila-s8-arm64", True))
+expect("arm64 request: delete-after = creation + 2 h 50 min", abs(dl - (now.timestamp() + 3 * 3600 - 600)) < 120, True)
+expect("arm64 cloud-init: dit_proof.sh embedded, no msr-tools, no secret",
+       ("/opt/sila-s8/dit_proof.sh" in ud, "msr-tools" in ud, "PRIVATE KEY" in ud, "vk-secret" in json.dumps(body)), (True, False, False, False))
+st["servers"] = [{"id": "x", "label": "sila-s8-amd64", "tags": ["sila-s8"]}]
+rc, out, posts = run(*carm, "--approved", f"{GH}@ewr@6", "--max-hours", "3")
+expect("arm64: an S-8 server (any arch) exists -> refused", (rc != 0, posts), (True, 0))
+st["servers"] = []
+st["avail_arm"] = False
+
 expect("foreign S8_HEALTH_URL refused", (p.returncode != 0, "refusing S8_HEALTH_URL" in p.stdout + p.stderr), (True, True))
 # delete: one 404 is not enough (Vultr listed a deleted server again, 2026-11-28)
 def dele(seq):

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Ahmed Ibrahim
 #
-# Autonomous S-8 measurement on a dedicated x86-64 server. Started by
+# Autonomous S-8 measurement on a dedicated x86-64 or arm64 server. Started by
 # sila-s8-measure.service once cloud-init has finished; same steps and
 # criteria as .github/workflows/s8-timing.yml: preflight, checksum-verified
 # Go, SILA at the approved SHA (unmodified), the unchanged
@@ -28,6 +28,7 @@ SILA_REPO=https://github.com/sila-network/sila-core-primitives.git
 SILA_SHA=d12685360fc59afff0fa683d9429e0c9db889e14
 GO_VERSION=go1.25.14
 GO_SHA256=a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712 # linux-amd64
+GO_SHA256_ARM64=9bf234ea70ffec9347fdf6b22ce4add51717d3386a38a441e8c8743fceb5eaee # linux-arm64
 CPU=2
 MAX_ATTEMPTS=3
 STATE=${SILA_S8_STATE:-/var/lib/sila-s8}
@@ -47,6 +48,13 @@ fail() {
 	exit 1
 }
 mark() { touch "$STATE/done.$1"; }
+# The machine class decides the Go archive, the arm64 checks (FEAT_DIT, the
+# DIT proof, frequency control) and the label check_evidence.sh applies.
+case "$(uname -s)-$(uname -m)" in
+Linux-x86_64) MACHINE=amd64-baremetal GO_ARCH=amd64 ;;
+Linux-aarch64) MACHINE=arm64-baremetal GO_ARCH=arm64 GO_SHA256=$GO_SHA256_ARM64 ;;
+*) MACHINE=unsupported GO_ARCH=none ;;
+esac
 marked() { [ -e "$STATE/done.$1" ]; }
 
 if marked evaluated; then phase "already finished; not repeating"; exit 0; fi
@@ -58,7 +66,7 @@ fi
 # ---------------------------------------------------------------- phase 1
 phase "phase 1: checks"
 {
-	echo "machine label: amd64-baremetal"
+	echo "machine label: $MACHINE"
 	echo "date (UTC): $(date -u +%FT%TZ)"
 	uname -a
 	lscpu
@@ -68,7 +76,11 @@ phase "phase 1: checks"
 	echo "cloud-init: $(cloud-init status 2>&1 | tr '\n' ' ')"
 } >"$OUT/machine.txt" 2>&1
 cp "$BASE/lab.txt" "$OUT/lab.txt" 2>/dev/null || true
-[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || fail "not Linux on x86-64"
+[ "$MACHINE" != unsupported ] || fail "not Linux on x86-64 or arm64"
+if [ "$MACHINE" = arm64-baremetal ]; then
+	grep -qw dit "$PROC/cpuinfo" 2>/dev/null || fail "FEAT_DIT not available (no dit flag in /proc/cpuinfo)"
+	[ -s "$BASE/dit_proof.sh" ] || fail "dit_proof.sh missing"
+fi
 [ "$(systemd-detect-virt 2>/dev/null || true)" = none ] || fail "virtualization detected"
 [ "$(id -u)" = 0 ] || fail "not root (needed for the governor and turbo settings)"
 timeout 900 cloud-init status --wait >/dev/null 2>&1
@@ -90,7 +102,7 @@ if marked go && "$BASE/go/bin/go" version 2>/dev/null | grep -q "^go version $GO
 	phase "phase 1: Go $GO_VERSION already verified"
 else
 	phase "phase 1: Go"
-	file=$GO_VERSION.linux-amd64.tar.gz
+	file=$GO_VERSION.linux-$GO_ARCH.tar.gz
 	curl -fsSL --max-time 900 -o "$file" "https://go.dev/dl/$file" || fail "Go download failed"
 	[ "$(sha256sum "$file" | cut -d' ' -f1)" = "$GO_SHA256" ] || fail "Go archive checksum mismatch"
 	rm -rf go && tar -xzf "$file" && rm -f "$file" || fail "Go unpack failed"
@@ -116,6 +128,11 @@ cd "$src" || fail "no source directory"
 go version >"$OUT/go.txt"
 timeout 900 go list -f '{{join .GoFiles " "}}' ./secp256k1 | tr ' ' '\n' | grep '^dit_' >>"$OUT/go.txt"
 grep -qx dit_go124.go "$OUT/go.txt" || fail "DIT wrapper not compiled in"
+if [ "$MACHINE" = arm64-baremetal ]; then
+	# PSTATE.DIT must be shown set on this CPU, for this commit, before
+	# measuring (check_evidence.sh requires dit.txt for arm64).
+	timeout 900 bash "$BASE/dit_proof.sh" "$src" "$OUT/dit.txt" >/dev/null 2>&1 || fail "DIT proof failed (see dit.txt)"
+fi
 echo "preflight: ok" >>"$OUT/machine.txt"
 phase "phase 1: ok"
 
@@ -206,6 +223,47 @@ sys.exit(0 if len(s)==10 and all(b>=0.9 for _,b in s) and max(r for r,_ in s)<=1
 	echo "AMD boost: disabled and verified (effective <= 1.02 x nominal on CPU $CPU, runtime only)" >>"$OUT/machine.txt"
 fi
 
+# arm64 frequency control: the official script sets the performance
+# governor and cpufreq/boost = 0; additionally fix CPU $CPU at one frequency
+# (scaling_min_freq = scaling_max_freq = its maximum after boost is off) and
+# VERIFY it under load from scaling_cur_freq: all 10 samples within 2 % of
+# that value, otherwise stop before measuring. A server whose frequency the
+# OS cannot set (no cpufreq interface: firmware-managed) is recorded as such;
+# its noise controls then decide whether the run counts.
+if [ "$MACHINE" = arm64-baremetal ]; then
+	phase "phase 2: arm64 frequency control"
+	pol=$SYS/devices/system/cpu/cpu$CPU/cpufreq
+	if [ -d "$pol" ]; then
+		# A cpufreq interface that exists must be controllable: never a silent skip.
+		for n in scaling_cur_freq scaling_min_freq scaling_max_freq cpuinfo_max_freq; do
+			[ -r "$pol/$n" ] || fail "arm64 cpufreq present but $n missing on CPU $CPU"
+		done
+		echo "arm64 cpufreq before: driver $(cat "$pol/scaling_driver" 2>/dev/null), governor $(cat "$pol/scaling_governor" 2>/dev/null), min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz, cpuinfo max $(cat "$pol/cpuinfo_max_freq" 2>/dev/null) kHz, boost $(cat "$SYS/devices/system/cpu/cpufreq/boost" 2>/dev/null || echo none)" >>"$OUT/machine.txt"
+		[ -w "$SYS/devices/system/cpu/cpufreq/boost" ] && echo 0 >"$SYS/devices/system/cpu/cpufreq/boost"
+		[ -w "$pol/scaling_governor" ] && echo performance >"$pol/scaling_governor"
+		f=$(cat "$pol/cpuinfo_max_freq" 2>/dev/null)
+		[ -n "$f" ] || fail "arm64 cpufreq: no cpuinfo_max_freq"
+		echo "$f" >"$pol/scaling_max_freq" 2>/dev/null
+		echo "$f" >"$pol/scaling_min_freq" 2>/dev/null
+		[ "$(cat "$pol/scaling_min_freq")" = "$f" ] && [ "$(cat "$pol/scaling_max_freq")" = "$f" ] ||
+			fail "arm64 cpufreq: could not set min = max = $f kHz on CPU $CPU"
+		taskset -c "$CPU" sh -c 'while :; do :; done' &
+		busy=$!
+		sleep 0.3
+		samples=$(for i in 1 2 3 4 5 6 7 8 9 10; do cat "$pol/scaling_cur_freq"; sleep 0.5; done | tr '\n' ' ')
+		kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null
+		echo "arm64 cpufreq after: boost $(cat "$SYS/devices/system/cpu/cpufreq/boost" 2>/dev/null || echo none), governor $(cat "$pol/scaling_governor" 2>/dev/null), min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz; busy CPU $CPU samples (kHz): $samples" >>"$OUT/machine.txt"
+		python3 -c "
+import sys
+f=float(sys.argv[1]); s=[float(x) for x in sys.argv[2:]]
+sys.exit(0 if len(s)==10 and all(abs(x-f)<=0.02*f for x in s) else 1)" "$f" $samples ||
+			fail "arm64 frequency not fixed at $f kHz on CPU $CPU ($samples)"
+		echo "arm64 frequency: fixed at $f kHz and verified on busy CPU $CPU (10 samples within 2 %)" >>"$OUT/machine.txt"
+	else
+		echo "arm64 frequency: no cpufreq interface for CPU $CPU (firmware-managed); not changed, the noise controls decide" >>"$OUT/machine.txt"
+	fi
+fi
+
 # ---------------------------------------------------------------- diagnostic
 # A diagnostic run (cloud-init embedded diag_test.go) replaces the official
 # measurement: it runs in a separate copy of the SILA tree (the verified
@@ -246,7 +304,7 @@ echo "exit status: $status" >>"$OUT/timing.txt"
 rm -f "$STATE/measuring"
 
 phase "evaluating"
-if bash "$BASE/check_evidence.sh" "$OUT" amd64-baremetal full "$SILA_SHA" >/dev/null 2>&1; then
+if bash "$BASE/check_evidence.sh" "$OUT" "$MACHINE" full "$SILA_SHA" >/dev/null 2>&1; then
 	verdict="done: PASS"
 else
 	verdict="done: NOT PASSED (see evaluation.txt)"

@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Ahmed Ibrahim
-"""Creates, watches and deletes the S-8 x86-64 server on Vultr.
+"""Creates, watches and deletes the S-8 bare-metal server on Vultr (x86-64 or arm64).
 
 The API key is never handled here: requests carry a placeholder bearer
 token that the session's network proxy replaces (VULTR_API_KEY, default
 "proxy-injected"). The key never reaches the server, cloud-init, the
 repository or a log.
 
-  vultr_provision.py quote  [--region R]
-  vultr_provision.py create --region R --lab-sha SHA --pubkey B64 --ssh-pubkey FILE.pub --approved PLAN@REGION@MAXUSD
+  vultr_provision.py quote  [--region R] [--plan P]
+  vultr_provision.py create --region R [--plan P] --lab-sha SHA --pubkey B64 --ssh-pubkey FILE.pub --approved PLAN@REGION@MAXUSD
   vultr_provision.py check  <id> [--minutes 15] [--collector-key FILE]   # read-only
   vultr_provision.py show   <id>
   vultr_provision.py delete <id>          # deletes, then confirms 404
 
 create refuses unless:
-  - the plan is exactly vbm-6c-32gb-amd (AMD EPYC 4245P) and is available
-    in the region now;
+  - the plan is one of PLANS with exactly its CPU model, and is available
+    in the region now: vbm-6c-32gb-amd (AMD EPYC 4245P, the default) or
+    vbm-72c-480gb-gh200-gpu (NVIDIA Grace, Neoverse V2, FEAT_DIT; its
+    Ubuntu 24.04 arm64 image must be listed);
   - the 6-hour cost estimate (setup + the 5 h measurement bound, rounded
     up) stays within the approved MAXUSD and within BUDGET_USD (10); the
     real cost depends on when the owner deletes the server;
@@ -24,7 +26,7 @@ create refuses unless:
     approved it;
   - --ssh-pubkey is one OpenSSH PUBLIC key (recovery and phase-1 check).
 
-The server gets the label "sila-s8-amd64", the tags "sila-s8" and
+The server gets the plan's label ("sila-s8-amd64" or "sila-s8-arm64"), the tags "sila-s8" and
 "sila-s8-delete-after=<creation + 5 h 50 min>" (informational; only the
 dormant reaper workflow would act on it), and the cloud-init of
 build_cloud_init.py for the given lab commit.
@@ -45,6 +47,7 @@ billing guarantee.
 import argparse
 import base64
 import json
+import math
 import os
 import sys
 import time
@@ -70,6 +73,14 @@ PLAN = "vbm-6c-32gb-amd"
 CPU = "EPYC 4245P"
 OS_ID = 2284  # Ubuntu 24.04 LTS x64
 LABEL = "sila-s8-amd64"
+# The only plans an S-8 server may use. Each must report exactly this CPU
+# model; arm64 needs a core with FEAT_DIT (NVIDIA Grace = Neoverse V2), and
+# its Ubuntu 24.04 image is looked up in /os (arch arm64 or aarch64) because
+# the provider lists it only for accounts where the plan is enabled.
+PLANS = {
+    PLAN: {"cpu": CPU, "arch": "x64", "os_id": OS_ID, "label": LABEL},
+    "vbm-72c-480gb-gh200-gpu": {"cpu": "Grace Neoverse V2", "arch": "arm64", "os_id": None, "label": "sila-s8-arm64"},
+}
 BUDGET_USD = 10.0
 WORST_HOURS = 6.0   # setup + 5 h measurement bound, rounded up (deletion is manual)
 EXPECTED_HOURS = 3.5
@@ -101,26 +112,43 @@ def ok(method, path, body=None):
     return d
 
 
-def plan():
+def plan(pid=PLAN):
+    if pid not in PLANS:
+        raise SystemExit(f"plan {pid} is not an S-8 plan ({', '.join(PLANS)})")
     for p in ok("GET", "/plans-metal?per_page=500")["plans_metal"]:
-        if p["id"] == PLAN:
-            if p["cpu_model"] != CPU:
-                raise SystemExit(f"{PLAN} is {p['cpu_model']}, not {CPU}")
+        if p["id"] == pid:
+            if p["cpu_model"] != PLANS[pid]["cpu"]:
+                raise SystemExit(f"{pid} is {p['cpu_model']}, not {PLANS[pid]['cpu']}")
             return p
-    raise SystemExit(f"plan {PLAN} not offered")
+    raise SystemExit(f"plan {pid} not offered")
 
 
-def available(region):
-    return PLAN in ok("GET", f"/regions/{region}/availability?type=vbm").get("available_plans", [])
+def available(region, pid=PLAN):
+    return pid in ok("GET", f"/regions/{region}/availability?type=vbm").get("available_plans", [])
 
 
-def quote(region):
-    p = plan()
+def os_id(pid):
+    """The Ubuntu 24.04 image for the plan's architecture: fixed for x64;
+    for arm64 exactly one Ubuntu 24.04 image with arch arm64/aarch64 must be
+    listed, otherwise nothing is created."""
+    spec = PLANS[pid]
+    if spec["os_id"] is not None:
+        return spec["os_id"]
+    found = [o["id"] for o in ok("GET", "/os?per_page=500")["os"]
+             if o.get("family") == "ubuntu" and "24.04" in o.get("name", "")
+             and o.get("arch", "").lower() in ("arm64", "aarch64")]
+    if len(found) != 1:
+        raise SystemExit(f"no unique Ubuntu 24.04 arm64 image for {pid} (found {found})")
+    return found[0]
+
+
+def quote(region, pid=PLAN):
+    p = plan(pid)
     h = float(p["hourly_cost"])
     regions = [region] if region else p["locations"]
-    avail = [r for r in regions if available(r)]
+    avail = [r for r in regions if available(r, pid)]
     acct = ok("GET", "/account")["account"]
-    print(f"plan {PLAN}: {p['cpu_model']}, {p['cpu_cores']} cores / {p['cpu_threads']} threads, "
+    print(f"plan {pid}: {p['cpu_model']}, {p['cpu_cores']} cores / {p['cpu_threads']} threads, "
           f"{p['ram']} MB, ${h}/h (monthly cap ${p['monthly_cost']})")
     print(f"available now in: {', '.join(avail) or 'none'}")
     print(f"expected ~{EXPECTED_HOURS:g} h: ${h * EXPECTED_HOURS:.2f}; worst case {WORST_HOURS:g} h: ${h * WORST_HOURS:.2f} "
@@ -130,31 +158,38 @@ def quote(region):
 
 
 def create(a):
-    p = plan()
+    pid = a.plan
+    p = plan(pid)
     h = float(p["hourly_cost"])
     hours = a.max_hours
     if not 1.0 <= hours <= WORST_HOURS:
         raise SystemExit(f"--max-hours must be between 1 and {WORST_HOURS:g}")
     worst = h * hours
-    want = f"{PLAN}@{a.region}@"
+    want = f"{pid}@{a.region}@"
     if not a.approved.startswith(want):
         raise SystemExit(f"--approved must be {want}<max USD> as approved by the owner")
-    limit = float(a.approved[len(want):])
+    try:
+        limit = float(a.approved[len(want):])
+    except ValueError:
+        raise SystemExit("--approved must end in a dollar amount")
+    if not math.isfinite(limit) or limit <= 0:  # nan/inf would pass every comparison below
+        raise SystemExit("--approved must end in a finite, positive dollar amount")
     if worst > limit or worst > BUDGET_USD:
         raise SystemExit(f"worst case ${worst:.2f} ({hours:g} h) exceeds the approved ${limit:g} or the budget ${BUDGET_USD:g}")
-    if not available(a.region):
-        raise SystemExit(f"{PLAN} is not available in {a.region} now")
+    if not available(a.region, pid):
+        raise SystemExit(f"{pid} is not available in {a.region} now")
     if any(s.get("label", "").startswith("sila-s8-") for s in ok("GET", "/bare-metals?per_page=500")["bare_metals"]):
         raise SystemExit("an S-8 server already exists; refusing to create a second one")
     ssh_pubkey = open(a.ssh_pubkey).read()
     if "PRIVATE KEY" in ssh_pubkey:
         raise SystemExit("--ssh-pubkey names a PRIVATE key; give the .pub file")
-    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, a.diag)
+    image = os_id(pid)
+    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, a.diag, arch=PLANS[pid]["arch"])
     # The delete-after tag is the owner's or operator's deadline: the server
     # must be gone by then, so the billed time stays within --max-hours.
     deadline = int(time.time()) + min(DEADLINE_S, int(hours * 3600) - 600)
     d = ok("POST", "/bare-metals", {
-        "region": a.region, "plan": PLAN, "os_id": OS_ID, "label": LABEL, "hostname": LABEL,
+        "region": a.region, "plan": pid, "os_id": image, "label": PLANS[pid]["label"], "hostname": PLANS[pid]["label"],
         "tags": ["sila-s8", f"sila-s8-delete-after={deadline}"],
         "user_data": base64.b64encode(user_data.encode()).decode(),
         "activation_email": False, "enable_ipv6": False,
@@ -272,8 +307,10 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("quote")
     q.add_argument("--region")
+    q.add_argument("--plan", default=PLAN, choices=sorted(PLANS))
     c = sub.add_parser("create")
     c.add_argument("--region", required=True)
+    c.add_argument("--plan", default=PLAN, choices=sorted(PLANS))
     c.add_argument("--lab-sha", required=True)
     c.add_argument("--pubkey", required=True)
     c.add_argument("--approved", required=True)
@@ -290,7 +327,7 @@ def main(argv):
     k.add_argument("--collector-key", help="collector PRIVATE key file (stays local); proves signed HTTPS collection")
     a = ap.parse_args(argv)
     if a.cmd == "quote":
-        quote(a.region)
+        quote(a.region, a.plan)
     elif a.cmd == "create":
         create(a)
     elif a.cmd == "check":

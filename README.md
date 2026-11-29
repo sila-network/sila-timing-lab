@@ -226,7 +226,44 @@ Each run needs the owner's approval of the real price first. Claude starts
 the workflow, watches it and reads the results; the owner's part is marked
 **(owner)**.
 
-### arm64: Mac mini M2 Pro
+### arm64: the owner's own Apple silicon Mac (no rental, preferred)
+
+The owner stopped the Scaleway option on 2026-11-28, and Vultr has no
+deployable ARM64 bare metal (`results/S8-arm64-vultr-availability-2026-11-28/`
+on `dev/s8-two-phase`). An Apple silicon Mac that the owner already owns
+needs no payment. The criteria are unchanged; the workflow itself rejects
+the run unless all of these hold:
+- macOS on arm64;
+- `hw.optional.arm.FEAT_DIT` = 1;
+- `kern.hv_vmm_present` = 0 (not a virtual machine);
+- SILA at the exact SHA above, with a clean tree;
+- `scripts/dit_proof.sh` shows PSTATE.DIT set on this CPU. Go's own tests
+  `TestWithDataIndependentTiming` and `TestDITPanic` must PASS, not SKIP.
+  The SILA source at the SHA must route Sign and PublicKey through
+  `withDIT`. The result is stored as `dit.txt`, and `check_evidence.sh`
+  requires it.
+
+The whole path, apart from the VM rejection, is exercised on every push by
+the `arm64-mac-dryrun` job of `selftest.yml`. That job runs on a
+GitHub-hosted macOS virtual machine, and its trial is rejected as required.
+
+Steps:
+1. **(owner)** Close other applications. Connect the Mac to power. Install
+   Homebrew if it is missing, for bash ≥ 4.4.
+2. **(owner)** Do steps 1 and 3 of the next section on this Mac; skip
+   step 2. The token is typed into a hidden prompt on the Mac only, never
+   into chat.
+3. **Claude:** dispatches `machine=arm64-mac`, `mode=full` (about 1–3 h,
+   kept awake with `caffeinate`). The runner deregisters itself after
+   this one job.
+
+The job runs as the logged-in user without sudo. It downloads Go 1.25.14,
+checksum-verified, and the SILA source. It changes no system settings; the
+only installation is bash, which `register.sh` installs with Homebrew if
+needed. It writes only under the runner's work directory and commits the
+results to this repository.
+
+### arm64: Mac mini M2 Pro (Scaleway; stopped by the owner, 2026-11-28)
 
 1. **(owner)** In this repository: Settings → Actions → Runners → **New
    self-hosted runner** → copy only the token shown after `--token`.
@@ -447,3 +484,37 @@ ip -4 addr; ip route              # network up?
 `ufw --force disable && systemctl restart nftables` reopens 22/80/443;
 `reboot` (or Vultr → Restart) undoes phase 2. Results stay in
 `/var/lib/sila-s8/out` across reboots; reinstalling the OS erases them.
+
+## Vultr arm64 bare-metal run (GH200, Grace Neoverse V2, FEAT_DIT)
+
+Prepared, not run: on 2026-11-29 the only Vultr ARM64 bare-metal plan,
+`vbm-72c-480gb-gh200-gpu` ($1.99/h before tax), is not deployable in any
+region (`deploy_ondemand: false`, no locations), and the account lists no
+Ubuntu 24.04 arm64 image. Nothing is created until it is available **and**
+the owner approves the exact price.
+
+The same `autonomous/` path as x86-64, with these differences:
+
+- `vultr_provision.py quote|create --plan vbm-72c-480gb-gh200-gpu`: the plan
+  must report CPU "Grace Neoverse V2"; the image is looked up in `/os`
+  (exactly one Ubuntu 24.04 arm64/aarch64 image, otherwise nothing is
+  created); label `sila-s8-arm64`. The $10 budget allows at most
+  `--max-hours 5` ($9.95); an approval names this plan:
+  `--approved vbm-72c-480gb-gh200-gpu@<region>@<USD>`.
+- cloud-init (`build_cloud_init.py --arch arm64`) also embeds
+  `scripts/dit_proof.sh` from the lab commit and omits msr-tools.
+- `run.sh` sets the machine label from `uname` (`arm64-baremetal`), requires
+  the `dit` flag in `/proc/cpuinfo`, downloads the checksum-verified Go
+  linux-arm64 archive and, before measuring, runs `dit_proof.sh` for the
+  measured SHA (Go's `TestWithDataIndependentTiming` and `TestDITPanic` must
+  PASS on that CPU; a SKIP fails). Frequency: if cpufreq is writable, boost
+  off, governor performance, min = max = `cpuinfo_max_freq`, verified by 10
+  busy samples within 2 % (otherwise the run fails before measuring); with
+  no cpufreq interface this is recorded and the noise controls decide.
+- `check_evidence.sh <dir> arm64-baremetal full <sha>` additionally requires
+  `machine label: arm64-baremetal`, no virtualization, `FEAT_DIT: yes`, a
+  linux/arm64 Go build, the recorded frequency line and a passing `dit.txt`
+  for the SHA. A run is accepted only under the label it was made for.
+
+Expected cost: like the x86-64 run, ~1–1.5 h ≈ $2–3; worst case at
+`--max-hours 3` $5.97. Deletion is manual, as above.
