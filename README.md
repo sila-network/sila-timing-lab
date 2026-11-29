@@ -484,3 +484,37 @@ ip -4 addr; ip route              # network up?
 `ufw --force disable && systemctl restart nftables` reopens 22/80/443;
 `reboot` (or Vultr → Restart) undoes phase 2. Results stay in
 `/var/lib/sila-s8/out` across reboots; reinstalling the OS erases them.
+
+## Vultr arm64 bare-metal run (GH200, Grace Neoverse V2, FEAT_DIT)
+
+Prepared, not run: on 2026-11-29 the only Vultr ARM64 bare-metal plan,
+`vbm-72c-480gb-gh200-gpu` ($1.99/h before tax), is not deployable in any
+region (`deploy_ondemand: false`, no locations), and the account lists no
+Ubuntu 24.04 arm64 image. Nothing is created until it is available **and**
+the owner approves the exact price.
+
+The same `autonomous/` path as x86-64, with these differences:
+
+- `vultr_provision.py quote|create --plan vbm-72c-480gb-gh200-gpu`: the plan
+  must report CPU "Grace Neoverse V2"; the image is looked up in `/os`
+  (exactly one Ubuntu 24.04 arm64/aarch64 image, otherwise nothing is
+  created); label `sila-s8-arm64`. The $10 budget allows at most
+  `--max-hours 5` ($9.95); an approval names this plan:
+  `--approved vbm-72c-480gb-gh200-gpu@<region>@<USD>`.
+- cloud-init (`build_cloud_init.py --arch arm64`) also embeds
+  `scripts/dit_proof.sh` from the lab commit and omits msr-tools.
+- `run.sh` sets the machine label from `uname` (`arm64-baremetal`), requires
+  the `dit` flag in `/proc/cpuinfo`, downloads the checksum-verified Go
+  linux-arm64 archive and, before measuring, runs `dit_proof.sh` for the
+  measured SHA (Go's `TestWithDataIndependentTiming` and `TestDITPanic` must
+  PASS on that CPU; a SKIP fails). Frequency: if cpufreq is writable, boost
+  off, governor performance, min = max = `cpuinfo_max_freq`, verified by 10
+  busy samples within 2 % (otherwise the run fails before measuring); with
+  no cpufreq interface this is recorded and the noise controls decide.
+- `check_evidence.sh <dir> arm64-baremetal full <sha>` additionally requires
+  `machine label: arm64-baremetal`, no virtualization, `FEAT_DIT: yes`, a
+  linux/arm64 Go build, the recorded frequency line and a passing `dit.txt`
+  for the SHA. A run is accepted only under the label it was made for.
+
+Expected cost: like the x86-64 run, ~1–1.5 h ≈ $2–3; worst case at
+`--max-hours 3` $5.97. Deletion is manual, as above.
