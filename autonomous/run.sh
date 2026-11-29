@@ -9,7 +9,7 @@
 # the unchanged scripts/timing_dedicated.sh 1000000 10 2, check_evidence.sh.
 set -uo pipefail
 SILA_REPO=https://github.com/sila-network/sila-core-primitives.git
-SILA_SHA=086aa981ac42e7bd019eb55a35631d5d2921b3f3
+SILA_SHA=d12685360fc59afff0fa683d9429e0c9db889e14
 GO_VERSION=go1.25.14
 GO_SHA256=a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712 # linux-amd64
 CPU=2
