@@ -8,7 +8,7 @@ measurement** of SILA secp256k1 (Issue #4 of
 runners registered only here, never on the public SILA repository.
 
 - **Measured code:** `sila-network/sila-core-primitives` at
-  `afea896d80544fa3a38fecb85b37683d434a2bb1`, fetched unmodified and
+  `086aa981ac42e7bd019eb55a35631d5d2921b3f3`, fetched unmodified and
   checked for the exact SHA and a clean tree.
 - **Command:** `scripts/timing_dedicated.sh 1000000 10 2`, unchanged.
 - **Criteria:** unchanged. `scripts/check_evidence.sh` only reads the
@@ -149,7 +149,35 @@ Each run needs the owner's approval of the real price first. Claude starts
 the workflow, watches it and reads the results; the owner's part is marked
 **(owner)**.
 
-### arm64: Mac mini M2 Pro
+### arm64: the owner's own Apple silicon Mac (no rental, preferred)
+
+The owner stopped the Scaleway option on 2026-11-28, and Vultr has no
+deployable ARM64 bare metal (`results/S8-arm64-vultr-availability-2026-11-28/`
+on `dev/s8-two-phase`). An Apple silicon Mac that the owner already owns
+needs no payment. The criteria are unchanged; the workflow itself rejects
+the run unless all of these hold:
+- macOS on arm64;
+- `hw.optional.arm.FEAT_DIT` = 1;
+- `kern.hv_vmm_present` = 0 (not a virtual machine);
+- SILA at the exact SHA above, with a clean tree.
+
+Steps:
+1. **(owner)** Close other applications. Connect the Mac to power. Install
+   Homebrew if it is missing, for bash ≥ 4.4.
+2. **(owner)** Do steps 1 and 3 of the next section on this Mac; skip
+   step 2. The token is typed into a hidden prompt on the Mac only, never
+   into chat.
+3. **Claude:** dispatches `machine=arm64-mac`, `mode=full` (about 1–3 h,
+   kept awake with `caffeinate`). The runner deregisters itself after
+   this one job.
+
+The job runs as the logged-in user without sudo. It downloads Go 1.25.14,
+checksum-verified, and the SILA source. It changes no system settings; the
+only installation is bash, which `register.sh` installs with Homebrew if
+needed. It writes only under the runner's work directory and commits the
+results to this repository.
+
+### arm64: Mac mini M2 Pro (Scaleway; stopped by the owner, 2026-11-28)
 
 1. **(owner)** In this repository: Settings → Actions → Runners → **New
    self-hosted runner** → copy only the token shown after `--token`.

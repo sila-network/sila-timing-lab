@@ -9,7 +9,7 @@
 # rejected.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-sha=afea896d80544fa3a38fecb85b37683d434a2bb1
+sha=086aa981ac42e7bd019eb55a35631d5d2921b3f3
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
 
