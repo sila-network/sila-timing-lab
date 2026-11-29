@@ -64,7 +64,7 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
     once CpbDis is set ("stuck" = writes to HWCR have no effect; "nomsr" = no msr-tools).
     arch: uname -m of the simulated server; for aarch64: dit (flag in /proc/cpuinfo),
     dittest ("pass" or "skip": Go's DIT tests), freq ("fixed": cpufreq reads the locked
-    value under load, "drift": it does not, "none": no cpufreq interface) and ditproof
+    value under load, "drift": it does not, "none": no cpufreq interface, "partial": scaling_max_freq missing, "locked": min/max writes refused) and ditproof
     (dit_proof.sh installed)."""
     t = tempfile.mkdtemp()
     b, st, sysd, proc, log = (os.path.join(t, n) for n in ("bin", "state", "sys", "proc", "calls.log"))
@@ -98,7 +98,10 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
             for n, v in (("cpuinfo_max_freq", "3400000"), ("scaling_driver", "cppc_cpufreq"), ("scaling_governor", "schedutil"),
                          ("scaling_min_freq", "81000"), ("scaling_max_freq", "3400000"),
                          ("scaling_cur_freq", "3400000" if freq == "fixed" else "2100000")):
-                open(os.path.join(pol, n), "w").write(v + "\n")
+                if not (freq == "partial" and n == "scaling_max_freq"):
+                    open(os.path.join(pol, n), "w").write(v + "\n")
+            if freq == "locked":  # the driver refuses the min/max writes
+                os.remove(os.path.join(pol, "scaling_min_freq")); os.makedirs(os.path.join(pol, "scaling_min_freq"))
     if amd is not None:
         open(os.path.join(proc, "cpuinfo"), "w").write("flags\t\t: fpu tsc constant_tsc aperfmperf cpb hw_pstate\n")
         pol = os.path.join(cpu, "cpu2", "cpufreq")
@@ -114,8 +117,8 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
         open(os.path.join(hw, "temp1_input"), "w").write("61250\n")
     L = f'echo "$(basename "$0") $*" >>{log}\n'
     sh(f"{b}/systemd-detect-virt", f"{L}echo {virt}\n")
-    if arch != "x86_64":
-        sh(f"{b}/uname", f'case "$1" in -s) echo Linux;; -m) echo {arch};; *) echo "Linux sila-s8 6.8.0-149-generic {arch} GNU/Linux";; esac\n')
+    # Always simulated, so the cases do not depend on the CI host's architecture.
+    sh(f"{b}/uname", f'case "$1" in -s) echo Linux;; -m) echo {arch};; *) echo "Linux sila-s8 6.8.0-149-generic {arch} GNU/Linux";; esac\n')
     sh(f"{b}/id", f'case "$1" in -u) echo 0;; -un) echo root;; *) /usr/bin/id "$@";; esac\n')
     sh(f"{b}/cloud-init", f'{L}[ "$2" = --wait ] && exit 0\necho "status: {cloud}"\n')
     sh(f"{b}/ss", "echo 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*'\n" if ssh else "exit 0\n")
@@ -342,6 +345,8 @@ else:
                           ("dit_proof.sh missing", {"ditproof": False}, "dit_proof.sh missing"),
                           ("Go's DIT tests skipped (no PSTATE.DIT)", {"dittest": "skip"}, "DIT proof failed"),
                           ("frequency not fixed under load", {"freq": "drift"}, "arm64 frequency not fixed"),
+                      ("cpufreq present but incomplete", {"freq": "partial"}, "arm64 cpufreq present but scaling_max_freq missing"),
+                      ("min/max frequency writes refused", {"freq": "locked"}, "arm64 cpufreq: could not set min = max"),
                           ("virtual machine", {"virt": "kvm"}, "virtualization detected")]:
         t, env = world(arch="aarch64", **kw)
         p = run(env, "passarm")

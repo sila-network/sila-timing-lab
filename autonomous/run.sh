@@ -233,7 +233,11 @@ fi
 if [ "$MACHINE" = arm64-baremetal ]; then
 	phase "phase 2: arm64 frequency control"
 	pol=$SYS/devices/system/cpu/cpu$CPU/cpufreq
-	if [ -r "$pol/scaling_cur_freq" ] && [ -w "$pol/scaling_max_freq" ]; then
+	if [ -d "$pol" ]; then
+		# A cpufreq interface that exists must be controllable: never a silent skip.
+		for n in scaling_cur_freq scaling_min_freq scaling_max_freq cpuinfo_max_freq; do
+			[ -r "$pol/$n" ] || fail "arm64 cpufreq present but $n missing on CPU $CPU"
+		done
 		echo "arm64 cpufreq before: driver $(cat "$pol/scaling_driver" 2>/dev/null), governor $(cat "$pol/scaling_governor" 2>/dev/null), min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz, cpuinfo max $(cat "$pol/cpuinfo_max_freq" 2>/dev/null) kHz, boost $(cat "$SYS/devices/system/cpu/cpufreq/boost" 2>/dev/null || echo none)" >>"$OUT/machine.txt"
 		[ -w "$SYS/devices/system/cpu/cpufreq/boost" ] && echo 0 >"$SYS/devices/system/cpu/cpufreq/boost"
 		[ -w "$pol/scaling_governor" ] && echo performance >"$pol/scaling_governor"
@@ -241,12 +245,14 @@ if [ "$MACHINE" = arm64-baremetal ]; then
 		[ -n "$f" ] || fail "arm64 cpufreq: no cpuinfo_max_freq"
 		echo "$f" >"$pol/scaling_max_freq" 2>/dev/null
 		echo "$f" >"$pol/scaling_min_freq" 2>/dev/null
+		[ "$(cat "$pol/scaling_min_freq")" = "$f" ] && [ "$(cat "$pol/scaling_max_freq")" = "$f" ] ||
+			fail "arm64 cpufreq: could not set min = max = $f kHz on CPU $CPU"
 		taskset -c "$CPU" sh -c 'while :; do :; done' &
 		busy=$!
 		sleep 0.3
 		samples=$(for i in 1 2 3 4 5 6 7 8 9 10; do cat "$pol/scaling_cur_freq"; sleep 0.5; done | tr '\n' ' ')
 		kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null
-		echo "arm64 cpufreq after: governor $(cat "$pol/scaling_governor" 2>/dev/null), min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz; busy CPU $CPU samples (kHz): $samples" >>"$OUT/machine.txt"
+		echo "arm64 cpufreq after: boost $(cat "$SYS/devices/system/cpu/cpufreq/boost" 2>/dev/null || echo none), governor $(cat "$pol/scaling_governor" 2>/dev/null), min/max $(cat "$pol/scaling_min_freq" 2>/dev/null)/$(cat "$pol/scaling_max_freq" 2>/dev/null) kHz; busy CPU $CPU samples (kHz): $samples" >>"$OUT/machine.txt"
 		python3 -c "
 import sys
 f=float(sys.argv[1]); s=[float(x) for x in sys.argv[2:]]

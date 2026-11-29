@@ -26,7 +26,7 @@ create refuses unless:
     approved it;
   - --ssh-pubkey is one OpenSSH PUBLIC key (recovery and phase-1 check).
 
-The server gets the label "sila-s8-amd64", the tags "sila-s8" and
+The server gets the plan's label ("sila-s8-amd64" or "sila-s8-arm64"), the tags "sila-s8" and
 "sila-s8-delete-after=<creation + 5 h 50 min>" (informational; only the
 dormant reaper workflow would act on it), and the cloud-init of
 build_cloud_init.py for the given lab commit.
@@ -47,6 +47,7 @@ billing guarantee.
 import argparse
 import base64
 import json
+import math
 import os
 import sys
 import time
@@ -167,7 +168,12 @@ def create(a):
     want = f"{pid}@{a.region}@"
     if not a.approved.startswith(want):
         raise SystemExit(f"--approved must be {want}<max USD> as approved by the owner")
-    limit = float(a.approved[len(want):])
+    try:
+        limit = float(a.approved[len(want):])
+    except ValueError:
+        raise SystemExit("--approved must end in a dollar amount")
+    if not math.isfinite(limit) or limit <= 0:  # nan/inf would pass every comparison below
+        raise SystemExit("--approved must end in a finite, positive dollar amount")
     if worst > limit or worst > BUDGET_USD:
         raise SystemExit(f"worst case ${worst:.2f} ({hours:g} h) exceeds the approved ${limit:g} or the budget ${BUDGET_USD:g}")
     if not available(a.region, pid):

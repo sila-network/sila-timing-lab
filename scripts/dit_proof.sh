@@ -23,6 +23,7 @@ src=$1 out=$2
 	echo "== DIT proof"
 	go version
 	echo "FEAT_DIT (sysctl): $(sysctl -n hw.optional.arm.FEAT_DIT 2>/dev/null || echo unknown)"
+	echo "dit flag (/proc/cpuinfo): $(grep -qsw dit /proc/cpuinfo && echo yes || echo no)"
 	echo "-- 1. Go's DIT tests on this CPU"
 	(cd "$src" && go test -count=1 -v -run '^(TestWithDataIndependentTiming|TestDITPanic)$' crypto/subtle)
 	echo "go test exit status: $?"

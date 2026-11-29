@@ -104,6 +104,9 @@ def run(*args):
 create = ["create", "--region", "ewr", "--lab-sha", lab, "--pubkey", collector, "--ssh-pubkey", pub]
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ewr@2")
 expect("approval below the 6 h worst case ($2.46): refused, nothing created", (rc != 0, posts), (True, 0))
+for bad in ("nan", "inf", "-1", "0", "", "3usd"):
+    rc, out, posts = run(*create, "--approved", f"vbm-6c-32gb-amd@ewr@{bad}", "--max-hours", "2")
+    expect(f"approval limit {bad!r}: refused, nothing created", (rc != 0, posts), (True, 0))
 rc, out, posts = run(*create, "--approved", "vbm-6c-32gb-amd@ams@3")
 expect("approval for another region: refused, nothing created", (rc != 0, posts), (True, 0))
 A = ["--approved", "vbm-6c-32gb-amd@ewr@3"]

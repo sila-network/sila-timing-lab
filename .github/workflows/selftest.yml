@@ -253,3 +253,72 @@ jobs:
           grep -q 'TRIAL' "$out/evaluation.txt" || { echo "::error::TRIAL not reported"; exit 1; }
           cat "$out/evaluation.txt"
           echo "dry run complete: path works end to end; this VM trial was rejected as required (DIT proof exit $dit)"
+
+  arm64-linux-dryrun:
+    # Functional dry run of the arm64-baremetal path on a GitHub-hosted Linux
+    # ARM64 runner (free; a virtual machine, so it NEVER counts for S-8: the
+    # job checks that the evidence check rejects it). With the real tools:
+    # - the Go linux-arm64 download, checked against run.sh's own checksum;
+    # - the SILA checkout at run.sh's SHA and the DIT wrapper check;
+    # - dit_proof.sh (the file run.sh embeds) on this CPU;
+    # - the unchanged timing script in trial mode (3,000 x 1);
+    # - check_evidence.sh arm64-baremetal, which must reject the run.
+    # Official measurements run only on approved bare metal (README).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Same Go and SHA as run.sh
+        run: |
+          set -euo pipefail
+          val() { sed -nE "s/^$1=([^ ]*).*/\1/p" autonomous/run.sh; }
+          echo "SILA_REPO=$(val SILA_REPO)" >> "$GITHUB_ENV"
+          echo "SILA_SHA=$(val SILA_SHA)" >> "$GITHUB_ENV"
+          gv=$(val GO_VERSION); want=$(val GO_SHA256_ARM64)
+          [ "$(uname -s)-$(uname -m)" = Linux-aarch64 ]
+          file="$gv.linux-arm64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" "https://go.dev/dl/$file"
+          [ "$(sha256sum "$RUNNER_TEMP/$file" | cut -d' ' -f1)" = "$want" ] || { echo "::error::Go checksum differs from run.sh"; exit 1; }
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$file"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+          echo "GOFLAGS=-mod=readonly" >> "$GITHUB_ENV"
+      - name: Dry run of the arm64-baremetal path (never evidence)
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"; src="$RUNNER_TEMP/sila"; mkdir -p "$out"
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 "$SILA_REPO" "$SILA_SHA" && git -C "$src" checkout -q FETCH_HEAD
+          [ "$(git -C "$src" rev-parse HEAD)" = "$SILA_SHA" ] && [ -z "$(git -C "$src" status --porcelain)" ] || { echo "::error::SILA checkout"; exit 1; }
+          virt=$(systemd-detect-virt 2>/dev/null || true)
+          {
+            echo "machine label: arm64-baremetal"
+            echo "virtualization (systemd-detect-virt): $virt"
+            echo "cpu: $(lscpu | sed -nE 's/^(Vendor ID|Model name): +//p' | paste -sd' ')"
+            echo "dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)"
+            echo "arm64 frequency: not controlled (GitHub-hosted dry run)"
+            echo "preflight: ok"
+          } | tee "$out/machine.txt"
+          (cd "$src" && go list -f '{{join .GoFiles " "}}' ./secp256k1) | tr ' ' '\n' | grep -qx dit_go124.go || { echo "::error::DIT wrapper not compiled in"; exit 1; }
+          bash scripts/dit_proof.sh "$src" "$out/dit.txt"; dit=$?
+          if grep -qw dit /proc/cpuinfo && [ "$dit" -ne 0 ]; then echo "::error::the CPU reports dit but the DIT proof failed"; exit 1; fi
+          (cd "$src" && ./scripts/timing_dedicated.sh 3000 1 2) 2>&1 | tee "$out/timing.txt"
+          echo "exit status: ${PIPESTATUS[0]}" | tee -a "$out/timing.txt"
+          grep -q "^commit: $SILA_SHA\$" "$out/timing.txt" && grep -q '^working tree: clean$' "$out/timing.txt" || { echo "::error::script did not record the SHA"; exit 1; }
+          grep -qE 'go version go1\.[0-9.]+ linux/arm64' "$out/timing.txt" || { echo "::error::not a linux/arm64 build"; exit 1; }
+          n=$(grep -cE 'timing_test\.go:[0-9]+: +(masked inverse|masked k·G|Sign|PublicKey) +verdict: TRIAL' "$out/timing.txt")
+          [ "$n" -eq 4 ] || { echo "::error::expected 4 TRIAL verdicts, got $n"; exit 1; }
+          if bash scripts/check_evidence.sh "$out" arm64-baremetal full "$SILA_SHA" >/dev/null; then echo "::error::a VM trial was accepted"; exit 1; fi
+          cat "$out/evaluation.txt"
+          grep -q 'TRIAL' "$out/evaluation.txt" || { echo "::error::TRIAL not reported"; exit 1; }
+          [ "$virt" = none ] || grep -q 'virtualization not excluded' "$out/evaluation.txt" || { echo "::error::VM not reported"; exit 1; }
+          # The same run is also rejected under the other labels.
+          for l in amd64-baremetal arm64-mac; do
+            if bash scripts/check_evidence.sh "$out" "$l" full "$SILA_SHA" >/dev/null; then echo "::error::accepted as $l"; exit 1; fi
+          done
+          # Simulated arm64 cases of run.sh (frequency control, DIT gates) on arm64 itself.
+          python3 -I autonomous/test_run.py 2>&1 | grep -E '^(ok|BAD) +(arm64|unsupported)|^failures'
+          [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "::error::test_run.py failed on arm64"; exit 1; }
+          echo "dry run complete: DIT proof exit $dit (CPU dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)); this VM trial was rejected as required"
