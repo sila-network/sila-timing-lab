@@ -159,7 +159,16 @@ the run unless all of these hold:
 - macOS on arm64;
 - `hw.optional.arm.FEAT_DIT` = 1;
 - `kern.hv_vmm_present` = 0 (not a virtual machine);
-- SILA at the exact SHA above, with a clean tree.
+- SILA at the exact SHA above, with a clean tree;
+- `scripts/dit_proof.sh` shows PSTATE.DIT set on this CPU. Go's own tests
+  `TestWithDataIndependentTiming` and `TestDITPanic` must PASS, not SKIP.
+  The SILA source at the SHA must route Sign and PublicKey through
+  `withDIT`. The result is stored as `dit.txt`, and `check_evidence.sh`
+  requires it.
+
+The whole path, apart from the VM rejection, is exercised on every push by
+the `arm64-mac-dryrun` job of `selftest.yml`. That job runs on a
+GitHub-hosted macOS virtual machine, and its trial is rejected as required.
 
 Steps:
 1. **(owner)** Close other applications. Connect the Mac to power. Install

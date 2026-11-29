@@ -178,6 +178,11 @@ jobs:
           # Go >= 1.24 file is compiled in.
           go list -f '{{join .GoFiles " "}}' ./secp256k1 | tr ' ' '\n' | grep '^dit_' | tee -a "$OUT/go.txt"
           grep -qx dit_go124.go "$OUT/go.txt" || { echo "DIT wrapper not compiled in"; exit 1; }
+          # arm64: show on this CPU that PSTATE.DIT is set inside the
+          # function Sign and PublicKey use (scripts/dit_proof.sh).
+          if [ "$MACHINE" = arm64-mac ]; then
+            bash "$GITHUB_WORKSPACE/scripts/dit_proof.sh" "$src" "$OUT/dit.txt" || { echo "::error::DIT proof failed"; exit 1; }
+          fi
           echo "SRC=$src" >> "$GITHUB_ENV"
 
       - name: Timing measurement (${{ inputs.mode }})
