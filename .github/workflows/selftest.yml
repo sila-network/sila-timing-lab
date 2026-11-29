@@ -134,6 +134,23 @@ jobs:
           git checkout -- run.sh
           if python3 -I build_cloud_init.py "$key" 0000000000000000000000000000000000000000 "$(cat "$RUNNER_TEMP/owner.pub")" >/dev/null 2>&1; then echo "::error::unknown lab commit accepted"; exit 1; fi
           echo "provenance ok"
+          # arm64 bare metal (Vultr GH200): same cloud-init plus the DIT proof
+          # from this commit, without the x86-only msr-tools; valid schema.
+          python3 -I build_cloud_init.py --arch arm64 "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" > "$RUNNER_TEMP/ci-arm.yaml"
+          cloud-init schema --config-file "$RUNNER_TEMP/ci-arm.yaml"
+          python3 - "$RUNNER_TEMP/ci-arm.yaml" "$RUNNER_TEMP/ci.yaml" <<'PY'
+          import base64, sys, yaml
+          d = yaml.safe_load(open(sys.argv[1])); x = yaml.safe_load(open(sys.argv[2]))
+          f = {e["path"]: e for e in d["write_files"]}; fx = {e["path"]: e for e in x["write_files"]}
+          assert base64.b64decode(f["/opt/sila-s8/dit_proof.sh"]["content"]) == open("../scripts/dit_proof.sh", "rb").read(), "dit_proof.sh"
+          assert "/opt/sila-s8/dit_proof.sh" not in fx, "x64 must not carry dit_proof.sh"
+          assert "msr-tools" not in d["packages"] and "msr-tools" in x["packages"], "msr-tools only on x64"
+          for k in ("/opt/sila-s8/run.sh", "/opt/sila-s8/check_evidence.sh", "/etc/nftables.conf"):
+              assert f[k]["content"] == fx[k]["content"], k
+          assert d["ssh_pwauth"] is False and d["runcmd"] == x["runcmd"]
+          print("arm64 cloud-init ok")
+          PY
+          if python3 -I build_cloud_init.py --arch riscv64 "$key" "$(git rev-parse HEAD)" "$(cat "$RUNNER_TEMP/owner.pub")" >/dev/null 2>&1; then echo "::error::unknown arch accepted"; exit 1; fi
       - name: Billing guard (reaper) logic
         run: |
           python3 -m py_compile autonomous/reaper.py

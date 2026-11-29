@@ -28,6 +28,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 lab = os.path.dirname(here)
 SHA = "d12685360fc59afff0fa683d9429e0c9db889e14"
 GO_SHA = "a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712"
+GO_SHA_ARM = "9bf234ea70ffec9347fdf6b22ce4add51717d3386a38a441e8c8743fceb5eaee"
 fails = 0
 
 
@@ -52,12 +53,19 @@ PASS_OUT = "".join(
     + ["ok  \tgithub.com/sila-network/sila-core-primitives/secp256k1\t3600.0s\n"])
 
 
+PASS_OUT_ARM = PASS_OUT.replace("go version go1.25.14 linux/amd64\n",
+                                "go version go1.25.14 linux/arm64\nFEAT_DIT: yes (enabled by Sign and PublicKey with Go >= 1.24)\n")
 REAL_GO = os.environ.get("S8_REAL_GO") == "1"  # real Go download, checksum and go list
 
 
-def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=None, nominal=True):
+def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=None, nominal=True,
+          arch="x86_64", dit=True, dittest="pass", freq="fixed", ditproof=True):
     """amd: None (no cpb flag) or the effective/nominal ratio the fake MSRs report
-    once CpbDis is set ("stuck" = writes to HWCR have no effect; "nomsr" = no msr-tools)."""
+    once CpbDis is set ("stuck" = writes to HWCR have no effect; "nomsr" = no msr-tools).
+    arch: uname -m of the simulated server; for aarch64: dit (flag in /proc/cpuinfo),
+    dittest ("pass" or "skip": Go's DIT tests), freq ("fixed": cpufreq reads the locked
+    value under load, "drift": it does not, "none": no cpufreq interface) and ditproof
+    (dit_proof.sh installed)."""
     t = tempfile.mkdtemp()
     b, st, sysd, proc, log = (os.path.join(t, n) for n in ("bin", "state", "sys", "proc", "calls.log"))
     home = os.path.join(t, "home")
@@ -79,6 +87,18 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
         os.makedirs(os.path.join(proc, "irq", str(irq)))
         open(os.path.join(proc, "irq", str(irq), "smp_affinity_list"), "w").write("0-5\n")
     open(os.path.join(proc, "cmdline"), "w").write("BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro\n")
+    if arch == "aarch64":
+        open(os.path.join(proc, "cpuinfo"), "w").write(
+            "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics" + (" dit" if dit else "") + " uscat ilrcpc flagm\n")
+        if ditproof:
+            shutil.copy(os.path.join(lab, "scripts", "dit_proof.sh"), home)
+        if freq != "none":
+            pol = os.path.join(cpu, "cpu2", "cpufreq")
+            os.makedirs(pol)
+            for n, v in (("cpuinfo_max_freq", "3400000"), ("scaling_driver", "cppc_cpufreq"), ("scaling_governor", "schedutil"),
+                         ("scaling_min_freq", "81000"), ("scaling_max_freq", "3400000"),
+                         ("scaling_cur_freq", "3400000" if freq == "fixed" else "2100000")):
+                open(os.path.join(pol, n), "w").write(v + "\n")
     if amd is not None:
         open(os.path.join(proc, "cpuinfo"), "w").write("flags\t\t: fpu tsc constant_tsc aperfmperf cpb hw_pstate\n")
         pol = os.path.join(cpu, "cpu2", "cpufreq")
@@ -94,6 +114,8 @@ def world(virt="none", cloud="done", ssh=True, fw=True, pw="no", key=True, amd=N
         open(os.path.join(hw, "temp1_input"), "w").write("61250\n")
     L = f'echo "$(basename "$0") $*" >>{log}\n'
     sh(f"{b}/systemd-detect-virt", f"{L}echo {virt}\n")
+    if arch != "x86_64":
+        sh(f"{b}/uname", f'case "$1" in -s) echo Linux;; -m) echo {arch};; *) echo "Linux sila-s8 6.8.0-149-generic {arch} GNU/Linux";; esac\n')
     sh(f"{b}/id", f'case "$1" in -u) echo 0;; -un) echo root;; *) /usr/bin/id "$@";; esac\n')
     sh(f"{b}/cloud-init", f'{L}[ "$2" = --wait ] && exit 0\necho "status: {cloud}"\n')
     sh(f"{b}/ss", "echo 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*'\n" if ssh else "exit 0\n")
@@ -127,15 +149,22 @@ printf '%x\\n' "$4" >{hwcr}\n""")
 d=$(mktemp -d); mkdir -p "$d/go/bin"
 cat >"$d/go/bin/go" <<'GO'
 #!/usr/bin/env bash
-case "$1" in version) echo "go version go1.25.14 linux/amd64";; list) echo "a.go dit_go124.go";; esac
+case "$1" in
+version) echo "go version go1.25.14 linux/${{FAKE_GOARCH:-amd64}}";;
+list) echo "a.go dit_go124.go";;
+test) if [ "$FAKE_DITTEST" = pass ]; then echo "--- PASS: TestWithDataIndependentTiming (0.00s)"; echo "--- PASS: TestDITPanic (0.00s)"
+      else echo "--- SKIP: TestWithDataIndependentTiming (0.00s)"; echo "--- SKIP: TestDITPanic (0.00s)"; fi
+      echo "ok  	crypto/subtle	0.005s";;
+esac
 GO
 chmod +x "$d/go/bin/go"; tar -czf "$out" -C "$d" go
 """)
-        sh(f"{b}/sha256sum", f"""case "$1" in *linux-amd64.tar.gz) echo "{GO_SHA}  $1";; *) exec {REAL_SHA} "$@";; esac\n""")
+        sh(f"{b}/sha256sum", f"""case "$1" in *linux-amd64.tar.gz) echo "{GO_SHA}  $1";; *linux-arm64.tar.gz) echo "{GO_SHA_ARM}  $1";; *) exec {REAL_SHA} "$@";; esac\n""")
     sh(f"{b}/timeout", f"""for a in "$@"; do case "$a" in *timing_dedicated.sh)
 echo "timing $FAKE_TIMING" >>{log}
 case "$FAKE_TIMING" in
 pass) printf '%s' "$PASS_OUT"; exit 0;;
+passarm) printf '%s' "$PASS_OUT_ARM"; exit 0;;
 fail) printf '%s' "$PASS_OUT" | sed 's/Sign \\( *\\)verdict: pass/Sign \\1verdict: FAIL (secret-dependent timing difference)/'; exit 1;;
 hang) echo "partial line from an interrupted run"; sleep 300; exit 0;;
 esac;; esac; done
@@ -143,6 +172,7 @@ exec {REAL_TIMEOUT} "$@"
 """)
     env = {**os.environ, "PATH": b + ":" + os.environ["PATH"], "SILA_S8_STATE": st, "SILA_S8_HOME": home,
            "SILA_S8_SYS": sysd, "SILA_S8_PROC": proc, "SILA_S8_AUTHKEYS": authkeys, "PASS_OUT": PASS_OUT, "FAKE_TIMING": "pass",
+           "PASS_OUT_ARM": PASS_OUT_ARM, "FAKE_GOARCH": "arm64" if arch == "aarch64" else "amd64", "FAKE_DITTEST": dittest,
            "VULTR_API_KEY": "vk-must-never-appear-0123456789"}
     return t, env
 
@@ -277,6 +307,45 @@ for name, amd, msg in [("HWCR write has no effect", "stuck", "AMD boost still en
     p = run(env)
     expect(f"AMD: {name} -> failed before measuring, never a pass",
            (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
+
+# arm64 bare metal (Vultr GH200): DIT proof and frequency control before measuring.
+t, env = world(arch="aarch64")
+p = run(env, "passarm")
+m = read(t, "state", "out", "machine.txt")
+d = read(t, "state", "out", "dit.txt")
+expect("arm64: exit 0, done: PASS as arm64-baremetal",
+       (p.returncode, last(t), "machine label: arm64-baremetal" in m), (0, "done: PASS", True))
+expect("arm64: Go linux-arm64 archive downloaded and checksum-verified",
+       ("go1.25.14.linux-arm64.tar.gz" in calls(t), "linux-amd64" in calls(t)), (True, False))
+expect("arm64: DIT proof made for the approved SHA before measuring",
+       ("DIT proof: ok" in d, f"secret work inside withDIT at {SHA}" in d, "dit.txt" in read(t, "state", "out", "SHA256SUMS")), (True, True, True))
+expect("arm64: frequency fixed at the maximum and verified under load",
+       ("arm64 frequency: fixed at 3400000 kHz and verified" in m,
+        read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_min_freq").strip(),
+        read(t, "sys", "devices", "system", "cpu", "cpu2", "cpufreq", "scaling_governor").strip()), (True, "3400000", "performance"))
+st = read(t, "state", "status")
+expect("arm64: order phase 1 ok < frequency control < measuring; no AMD boost control",
+       (st.index("phase 1: ok") < st.index("phase 2: arm64 frequency control") < st.index("measuring"), "AMD boost" in st), (True, False))
+ok = subprocess.run(["bash", os.path.join(lab, "scripts", "check_evidence.sh"), os.path.join(t, "state", "out"),
+                     "amd64-baremetal", "full", SHA], capture_output=True).returncode
+expect("arm64 evidence is not accepted as amd64-baremetal", ok != 0, True)
+t, env = world(arch="aarch64", freq="none")
+p = run(env, "passarm")
+expect("arm64 without a cpufreq interface: recorded as firmware-managed, measurement runs",
+       (p.returncode, last(t), "arm64 frequency: no cpufreq interface" in read(t, "state", "out", "machine.txt")), (0, "done: PASS", True))
+for name, kw, msg in [("no dit flag in /proc/cpuinfo", {"dit": False}, "FEAT_DIT not available"),
+                      ("dit_proof.sh missing", {"ditproof": False}, "dit_proof.sh missing"),
+                      ("Go's DIT tests skipped (no PSTATE.DIT)", {"dittest": "skip"}, "DIT proof failed"),
+                      ("frequency not fixed under load", {"freq": "drift"}, "arm64 frequency not fixed"),
+                      ("virtual machine", {"virt": "kvm"}, "virtualization detected")]:
+    t, env = world(arch="aarch64", **kw)
+    p = run(env, "passarm")
+    expect(f"arm64: {name} -> failed before measuring, never a pass",
+           (p.returncode, last(t).startswith(f"failed: {msg}"), "timing" in calls(t)), (1, True, False))
+t, env = world(arch="riscv64")
+p = run(env)
+expect("unsupported architecture: failed before any download",
+       (p.returncode, last(t).startswith("failed: not Linux on x86-64 or arm64"), "curl" in calls(t)), (1, True, False))
 
 # Bounded: a third interruption ends the run as failed.
 t, env = world()
