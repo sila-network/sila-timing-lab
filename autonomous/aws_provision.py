@@ -49,6 +49,10 @@ import build_cloud_init  # noqa: E402
 import vultr_provision  # noqa: E402  (health check and signed /status, shared)
 
 REGION = os.environ.get("SILA_AWS_REGION", "us-east-1")
+# Prices below and the IAM policy (docs/aws/permissions-policy.json,
+# aws:RequestedRegion) are for us-east-1 only.
+if REGION != "us-east-1":
+    raise SystemExit(f"region {REGION!r}: only us-east-1 is verified (prices, IAM policy)")
 INSTANCE_TYPE = "c7g.metal"
 PROCESSOR = "AWS Graviton3 Processor"   # Price List attribute physicalProcessor
 VCPUS = 64
@@ -207,7 +211,7 @@ def create(a):
         raise SystemExit("an S-8 instance already exists; refusing to create a second one")
     ami = image()
     deadline = int(time.time()) + int(a.max_hours * 3600) - 600
-    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, arch="arm64", poweroff_at=deadline)
+    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, arch="arm64", poweroff_at=deadline, fetch=True)
     gid = security_group()
     tags = [{"Key": "sila-s8", "Value": "true"}, {"Key": "Name", "Value": LABEL},
             {"Key": "sila-s8-delete-after", "Value": str(deadline)}]

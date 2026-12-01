@@ -22,6 +22,7 @@ runtime-only phase 2. Recovery: Vultr "View Console" (root password shown
 in the Vultr panel) or SSH with the owner's key; a reboot undoes phase 2.
 """
 import base64
+import hashlib
 import os
 import re
 import subprocess
@@ -43,7 +44,11 @@ def b64(lab_sha, path):
 SSH_KEY = re.compile(r"(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|sk-ssh-ed25519@openssh.com|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._+-]{1,64})?")
 
 
-def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
+RAW = "https://raw.githubusercontent.com/sila-network/sila-timing-lab/{sha}/{path}"
+USER_DATA_LIMIT = 16384  # AWS EC2: 16 KB of raw user data
+
+
+def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None, fetch=False):
     ssh_pubkey = ssh_pubkey.strip()
     if not SSH_KEY.fullmatch(ssh_pubkey):
         raise SystemExit("SSH key must be ONE OpenSSH public key line (e.g. 'ssh-ed25519 AAAA... comment'), never a private key")
@@ -58,17 +63,29 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
         raise SystemExit(f"{lab_sha} is not a commit of this repository")
     if arch not in ("x64", "arm64"):
         raise SystemExit("arch must be x64 or arm64")
+    if fetch and diag:
+        raise SystemExit("--diag is not supported with fetch")
     if poweroff_at is not None and not (isinstance(poweroff_at, int) and poweroff_at > 1_700_000_000):
         raise SystemExit("poweroff_at must be a unix time")
-    files = {
-        "/opt/sila-s8/run.sh": ("0755", b64(lab_sha, "autonomous/run.sh")),
-        "/opt/sila-s8/serve.py": ("0755", b64(lab_sha, "autonomous/serve.py")),
-        "/opt/sila-s8/check_evidence.sh": ("0755", b64(lab_sha, "scripts/check_evidence.sh")),
-        "/opt/sila-s8/endpoint.sh": ("0755", b64(lab_sha, "autonomous/endpoint.sh")),
+    sources = {
+        "/opt/sila-s8/run.sh": "autonomous/run.sh",
+        "/opt/sila-s8/serve.py": "autonomous/serve.py",
+        "/opt/sila-s8/check_evidence.sh": "scripts/check_evidence.sh",
+        "/opt/sila-s8/endpoint.sh": "autonomous/endpoint.sh",
     }
     if arch == "arm64":
         # The DIT proof that check_evidence.sh requires for arm64-baremetal.
-        files["/opt/sila-s8/dit_proof.sh"] = ("0755", b64(lab_sha, "scripts/dit_proof.sh"))
+        sources["/opt/sila-s8/dit_proof.sh"] = "scripts/dit_proof.sh"
+    files, fetched = {}, []
+    for dst, src in sources.items():
+        if fetch:
+            # EC2 accepts 16 KB of user data: embed only the SHA-256 of each
+            # file of the lab commit; fetch.sh downloads it from that commit
+            # and refuses any content with another hash.
+            h = hashlib.sha256(git("show", f"{lab_sha}:{src}")).hexdigest()
+            fetched.append(f"{dst} {h} {RAW.format(sha=lab_sha, path=src)}")
+        else:
+            files[dst] = ("0755", b64(lab_sha, src))
     if diag:
         # Diagnostic run (never S-8 evidence): a Go test file from diag/ at
         # the same lab commit; run.sh then runs it INSTEAD of the official
@@ -104,6 +121,25 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
     ]
     for path, (mode, data) in files.items():
         out += [f"  - path: {path}", f"    permissions: \"{mode}\"", "    encoding: b64", f"    content: {data}"]
+    if fetch:
+        out += [
+            "  - path: /opt/sila-s8/fetch.list",
+            "    permissions: \"0644\"",
+            "    content: |",
+            *[f"      {line}" for line in fetched],
+            "  - path: /opt/sila-s8/fetch.sh",
+            "    permissions: \"0755\"",
+            "    content: |",
+            "      #!/bin/sh",
+            "      # Files of the lab commit, each checked against its embedded SHA-256.",
+            "      set -eu",
+            "      while read -r dst sum url; do",
+            "        curl -fsSL --retry 5 --retry-all-errors -o \"$dst.tmp\" \"$url\"",
+            "        echo \"$sum  $dst.tmp\" | sha256sum -c --quiet -",
+            "        mv \"$dst.tmp\" \"$dst\" && chmod 0755 \"$dst\"",
+            "      done < /opt/sila-s8/fetch.list",
+            "      echo fetched-and-verified > /opt/sila-s8/fetch.ok",
+        ]
     out += [
         "  - path: /etc/ssh/sshd_config.d/00-sila-s8.conf",
         "    content: |",
@@ -190,7 +226,11 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
         "  - mkdir -p /var/lib/sila-s8/out",
     ]
     if poweroff_at is not None:
+        # First: the deadline holds even if anything below fails.
         out += ["  - systemctl daemon-reload", "  - systemctl enable --now sila-s8-deadline.timer"]
+    if fetch:
+        # Nothing starts unless every file arrived with its pinned hash.
+        out += ["  - [sh, -c, '/opt/sila-s8/fetch.sh || { echo \"failed: lab files not fetched or hash mismatch\" > /var/lib/sila-s8/fetch-failed; exit 1; }']"]
     out += [
         "  - systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer snapd.service snapd.socket || true",
         "  - systemctl enable --now nftables.service",
@@ -202,7 +242,10 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
         "  - systemctl enable sila-s8-measure.service",
         "  - systemctl start --no-block sila-s8-measure.service",
     ]
-    return "\n".join(out) + "\n"
+    text = "\n".join(out) + "\n"
+    if fetch and len(text.encode()) > USER_DATA_LIMIT:
+        raise SystemExit(f"user data is {len(text.encode())} bytes, above the EC2 limit {USER_DATA_LIMIT}")
+    return text
 
 
 if __name__ == "__main__":

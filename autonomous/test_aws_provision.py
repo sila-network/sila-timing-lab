@@ -192,6 +192,15 @@ expect("cloud-init: arm64 (dit_proof.sh, no msr-tools), deadline timer enabled, 
        ("/opt/sila-s8/dit_proof.sh" in ud, "msr-tools" in ud, "sila-s8-deadline.timer" in ud,
         "enable --now sila-s8-deadline.timer" in ud, "PRIVATE KEY" in ud),
        (True, False, True, True, False))
+import hashlib
+fl = [l.split() for l in ud.split("fetch.list")[1].split("fetch.sh")[0].splitlines() if l.strip().startswith("/opt/")]
+want = {"/opt/sila-s8/" + os.path.basename(p): (hashlib.sha256(subprocess.run(["git", "-C", here, "show", f"{labsha}:{p}"], capture_output=True, check=True).stdout).hexdigest(),
+        f"https://raw.githubusercontent.com/sila-network/sila-timing-lab/{labsha}/{p}")
+        for p in ("autonomous/run.sh", "autonomous/serve.py", "scripts/check_evidence.sh", "autonomous/endpoint.sh", "scripts/dit_proof.sh")}
+expect("user data within EC2's 16 KB limit (no embedded scripts)", (len(ud.encode()) <= 16384, "encoding: b64" in ud), (True, False))
+expect("fetch.list: each lab file pinned to its SHA-256 at the lab commit", {d: (h, u) for d, h, u in fl}, want)
+expect("runcmd: deadline timer enabled before fetching; fetch failure recorded",
+       (ud.index("enable --now sila-s8-deadline.timer") < ud.index("/opt/sila-s8/fetch.sh ||"), "fetch-failed" in ud), (True, True))
 expect("cloud-init deadline equals the tag",
        time.strftime("OnCalendar=%Y-%m-%d %H:%M:%S UTC", time.gmtime(dl)) in ud, True)
 expect("security group created once with 22/80/443 and tagged", st["sg"], True)
@@ -216,6 +225,10 @@ expect("delete: an S-8 volume left -> fails visibly", (rc != 0, "vol-1" in out),
 s = base(); s["tags"] = [{"Key": "Name", "Value": "other"}]
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: refuses an instance without the sila-s8 tag", (rc != 0, st.get("terminated")), (True, None))
+p = subprocess.run([sys.executable, "-I", os.path.join(here, "aws_provision.py"), "quote"], capture_output=True, text=True,
+                   env={**os.environ, "PATH": bindir + ":" + os.environ["PATH"], "SILA_AWS_REGION": "eu-west-1",
+                        "FAKE_AWS_STATE": state_path, "FAKE_AWS_LOG": log_path})
+expect("region other than us-east-1 refused before any AWS call", (p.returncode != 0, "only us-east-1" in p.stderr), (True, True))
 rc, out, calls, st = run(base(), "delete", "not-an-id")
 expect("delete: malformed id refused", (rc != 0, any(c[:2] == ["ec2", "terminate-instances"] for c in calls)), (True, False))
 

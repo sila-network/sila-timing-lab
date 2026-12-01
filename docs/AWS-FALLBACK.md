@@ -36,6 +36,16 @@ price above $2.60/h. **Tax:** AWS adds VAT/GST/sales tax according to the
 billing country of the account. It cannot be computed before the account
 exists; add the local rate (for example 14 % → $4.66 becomes $5.31).
 
+## User data (EC2 limit: 16 KB)
+
+EC2 accepts at most 16 KB of raw user data, and embedding the scripts would
+take about 43 KB. The AWS cloud-init therefore embeds only the SHA-256 of
+each lab file (`run.sh`, `serve.py`, `endpoint.sh`, `check_evidence.sh`,
+`dit_proof.sh`) at the lab commit. `fetch.sh` downloads each file from that
+commit on raw.githubusercontent.com and refuses any content with another
+hash, so nothing starts. Size: about 6 KB (checked in CI). Vultr keeps
+embedding the files, and its output is unchanged.
+
 ## Automatic deletion and billing stop
 
 1. The instance is created with `InstanceInitiatedShutdownBehavior=terminate`.
@@ -63,8 +73,11 @@ exists; add the local rate (for example 14 % → $4.66 becomes $5.31).
    - trust policy: [`docs/aws/trust-policy.json`](aws/trust-policy.json)
      (only this repository's environment `sila-s8-aws`);
    - permissions: [`docs/aws/permissions-policy.json`](aws/permissions-policy.json).
-     It allows c7g.metal only, tagged `sila-s8`, Canonical images, and
-     termination of `sila-s8` instances only; no IAM, no Elastic IP.
+     It allows c7g.metal only, in us-east-1 only (`aws:RequestedRegion` on
+     every mutating action), tagged `sila-s8`, Canonical images only, a
+     root volume of at most 20 GB gp3, encrypted, at baseline IOPS and
+     throughput, and termination of `sila-s8` instances only. No IAM
+     actions and no Elastic IP. `aws_provision.py` refuses any other region.
 5. GitHub → this repository → Settings → Environments: create `sila-s8-aws`
    with the owner as **required reviewer**, so every run waits for approval.
 6. Repository variables (not secrets): `SILA_AWS_ROLE_ARN` (role ARN) and

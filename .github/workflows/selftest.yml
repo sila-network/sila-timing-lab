@@ -208,18 +208,27 @@ jobs:
           assert all(s["Effect"] == "Allow" for s in p)
           assert not any(a == "*" or a.endswith(":*") or a.startswith(("iam:", "ec2:AllocateAddress", "ec2:Modify")) for a in acts), acts
           run_inst = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:instance/*"]
-          assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true"}
+          assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "us-east-1"}
           term = [s for s in p if s["Action"] == "ec2:TerminateInstances"]
-          assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
+          assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "us-east-1"}
           img = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*::image/*"]
-          assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477"}
+          assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "us-east-1"}
+          mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances"}
+          for s in p:
+              if s["Action"] in mut:
+                  assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "us-east-1", s["Sid"]
+          vol = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:volume/*"][0]["Condition"]
+          assert vol["StringEquals"]["ec2:VolumeType"] == "gp3" and vol["NumericLessThanEquals"] == {"ec2:VolumeSize": "20"}
+          assert vol["Bool"] == {"ec2:Encrypted": "true"}
+          assert vol["NumericLessThanEqualsIfExists"] == {"ec2:VolumeIops": "3000", "ec2:VolumeThroughput": "125"}
           print("IAM policies ok")
           PY
           key=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/awsowner" -C selftest
-          python3 -c "import sys,time;sys.path.insert(0,'autonomous');import build_cloud_init as b;print(b.build(sys.argv[1],sys.argv[2],open(sys.argv[3]).read(),arch='arm64',poweroff_at=int(time.time())+3*3600),end='')" \
+          python3 -c "import sys,time;sys.path.insert(0,'autonomous');import build_cloud_init as b;print(b.build(sys.argv[1],sys.argv[2],open(sys.argv[3]).read(),arch='arm64',poweroff_at=int(time.time())+3*3600,fetch=True),end='')" \
             "$key" "$(git rev-parse HEAD)" "$RUNNER_TEMP/awsowner.pub" > "$RUNNER_TEMP/ci-aws.yaml"
           cloud-init schema --config-file "$RUNNER_TEMP/ci-aws.yaml"
+          [ "$(wc -c < "$RUNNER_TEMP/ci-aws.yaml")" -le 16384 ] || { echo "::error::AWS user data above 16 KB"; exit 1; }
           systemd-analyze calendar "$(sed -nE 's/^ +OnCalendar=(.*)$/\1/p' "$RUNNER_TEMP/ci-aws.yaml")"
           echo "AWS fallback ok"
   arm64-mac-dryrun:
