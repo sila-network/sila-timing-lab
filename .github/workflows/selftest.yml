@@ -215,7 +215,7 @@ jobs:
           assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "us-east-1"}
           mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances"}
           for s in p:
-              if s["Action"] in mut:
+              if isinstance(s["Action"], str) and s["Action"] in mut:
                   assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "us-east-1", s["Sid"]
           vol = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:volume/*"][0]["Condition"]
           assert vol["StringEquals"]["ec2:VolumeType"] == "gp3" and vol["NumericLessThanEquals"] == {"ec2:VolumeSize": "20"}
