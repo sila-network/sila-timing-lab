@@ -25,6 +25,7 @@ import base64
 import os
 import re
 import subprocess
+import time
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -42,7 +43,7 @@ def b64(lab_sha, path):
 SSH_KEY = re.compile(r"(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|sk-ssh-ed25519@openssh.com|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._+-]{1,64})?")
 
 
-def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64"):
+def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64", poweroff_at=None):
     ssh_pubkey = ssh_pubkey.strip()
     if not SSH_KEY.fullmatch(ssh_pubkey):
         raise SystemExit("SSH key must be ONE OpenSSH public key line (e.g. 'ssh-ed25519 AAAA... comment'), never a private key")
@@ -57,6 +58,8 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64"):
         raise SystemExit(f"{lab_sha} is not a commit of this repository")
     if arch not in ("x64", "arm64"):
         raise SystemExit("arch must be x64 or arm64")
+    if poweroff_at is not None and not (isinstance(poweroff_at, int) and poweroff_at > 1_700_000_000):
+        raise SystemExit("poweroff_at must be a unix time")
     files = {
         "/opt/sila-s8/run.sh": ("0755", b64(lab_sha, "autonomous/run.sh")),
         "/opt/sila-s8/serve.py": ("0755", b64(lab_sha, "autonomous/serve.py")),
@@ -157,8 +160,38 @@ def build(pubkey, lab_sha, ssh_pubkey, diag=None, arch="x64"):
         "      Restart=always",
         "      [Install]",
         "      WantedBy=multi-user.target",
+    ]
+    if poweroff_at is not None:
+        # AWS fallback: the instance is created with shutdown behaviour
+        # "terminate", so this power-off at the deadline ends its billing even
+        # if nobody deletes it. Absolute time, Persistent: also after a reboot.
+        when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(poweroff_at))
+        out += [
+            "  - path: /etc/systemd/system/sila-s8-deadline.timer",
+            "    content: |",
+            "      [Unit]",
+            "      Description=SILA S-8 deadline: power off (the provider terminates the instance)",
+            "      [Timer]",
+            f"      OnCalendar={when}",
+            "      Persistent=true",
+            "      AccuracySec=1s",
+            "      [Install]",
+            "      WantedBy=timers.target",
+            "  - path: /etc/systemd/system/sila-s8-deadline.service",
+            "    content: |",
+            "      [Unit]",
+            "      Description=SILA S-8 deadline power-off",
+            "      [Service]",
+            "      Type=oneshot",
+            "      ExecStart=/bin/systemctl poweroff",
+        ]
+    out += [
         "runcmd:",
         "  - mkdir -p /var/lib/sila-s8/out",
+    ]
+    if poweroff_at is not None:
+        out += ["  - systemctl daemon-reload", "  - systemctl enable --now sila-s8-deadline.timer"]
+    out += [
         "  - systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer snapd.service snapd.socket || true",
         "  - systemctl enable --now nftables.service",
         "  - systemctl enable ssh.service && (systemctl restart ssh.service || systemctl restart ssh.socket)",

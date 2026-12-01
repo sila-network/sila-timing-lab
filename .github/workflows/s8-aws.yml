@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Ibrahim
+#
+# AWS fallback for the S-8 arm64 measurement (c7g.metal, Graviton3, bare
+# metal). Manual only, main branch only, and every run waits for the owner's
+# approval in the GitHub environment "sila-s8-aws" (required reviewer).
+# Credentials: GitHub OIDC -> a short-lived session of the IAM role in the
+# repository variable SILA_AWS_ROLE_ARN (docs/AWS-FALLBACK.md). No AWS key is
+# stored anywhere. The measurement itself is the unchanged autonomous path
+# (cloud-init, run.sh, check_evidence.sh arm64-baremetal).
+name: s8-aws
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "quote | create | show | check | delete"
+        required: true
+        type: choice
+        options: [quote, create, show, check, delete]
+      instance_id:
+        description: "show/check/delete: i-..."
+        required: false
+      approved:
+        description: "create: c7g.metal@<region>@<max USD>, exactly as the owner approved it"
+        required: false
+      max_hours:
+        description: "create: 2-4 (power-off = termination at creation + max_hours - 10 min)"
+        required: false
+        default: "3"
+      lab_sha:
+        description: "create: lab commit whose autonomous/ and scripts/ the server runs"
+        required: false
+      collector_pubkey:
+        description: "create: collector Ed25519 PUBLIC key, base64"
+        required: false
+      ssh_pubkey:
+        description: "create: owner's OpenSSH PUBLIC key line"
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: s8-aws
+  cancel-in-progress: false
+
+jobs:
+  aws:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    environment: sila-s8-aws
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      SILA_AWS_REGION: ${{ vars.SILA_AWS_REGION || 'us-east-1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Short-lived AWS session (GitHub OIDC, no stored key)
+        env:
+          ROLE: ${{ vars.SILA_AWS_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [ -n "$ROLE" ] || { echo "::error::repository variable SILA_AWS_ROLE_ARN is not set (docs/AWS-FALLBACK.md)"; exit 1; }
+          tok=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import json,sys;print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::$tok"
+          c=$(aws sts assume-role-with-web-identity --role-arn "$ROLE" --role-session-name "sila-s8-$GITHUB_RUN_ID" \
+            --web-identity-token "$tok" --duration-seconds 3600 --region "$SILA_AWS_REGION" --output json)
+          for k in AccessKeyId:AWS_ACCESS_KEY_ID SecretAccessKey:AWS_SECRET_ACCESS_KEY SessionToken:AWS_SESSION_TOKEN; do
+            v=$(printf '%s' "$c" | python3 -c "import json,sys;print(json.load(sys.stdin)['Credentials']['${k%%:*}'])")
+            echo "::add-mask::$v"
+            echo "${k##*:}=$v" >> "$GITHUB_ENV"
+          done
+          echo "session for $(printf '%s' "$c" | python3 -c 'import json,sys;print(json.load(sys.stdin)["AssumedRoleUser"]["Arn"])')"
+      - name: Run aws_provision.py
+        env:
+          ACTION: ${{ inputs.action }}
+          IID: ${{ inputs.instance_id }}
+          APPROVED: ${{ inputs.approved }}
+          MAX_HOURS: ${{ inputs.max_hours }}
+          LAB_SHA: ${{ inputs.lab_sha }}
+          COLLECTOR: ${{ inputs.collector_pubkey }}
+          SSH_PUB: ${{ inputs.ssh_pubkey }}
+        run: |
+          set -euo pipefail
+          cd autonomous
+          case "$ACTION" in
+          quote) python3 -I aws_provision.py quote ;;
+          create)
+            printf '%s\n' "$SSH_PUB" > "$RUNNER_TEMP/owner.pub"
+            python3 -I aws_provision.py create --lab-sha "$LAB_SHA" --pubkey "$COLLECTOR" \
+              --ssh-pubkey "$RUNNER_TEMP/owner.pub" --approved "$APPROVED" --max-hours "$MAX_HOURS" ;;
+          show|check|delete) python3 -I aws_provision.py "$ACTION" "$IID" ;;
+          esac

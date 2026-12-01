@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Ibrahim
+"""Fallback for the S-8 arm64 measurement: one AWS EC2 bare-metal Graviton3
+server (c7g.metal, Neoverse V1, Armv8.4-A, FEAT_DIT), created and deleted
+through the AWS CLI. Run from .github/workflows/s8-aws.yml, which obtains
+short-lived credentials through GitHub OIDC (no stored key).
+
+  aws_provision.py quote
+  aws_provision.py create --lab-sha SHA --pubkey B64 --ssh-pubkey FILE.pub
+                          --approved c7g.metal@REGION@MAXUSD [--max-hours H]
+  aws_provision.py show   <instance id>
+  aws_provision.py check  <instance id> [--minutes M]
+  aws_provision.py delete <instance id>
+
+quote and show only read. create sends nothing unless ALL of these hold:
+  - the instance type is c7g.metal, reported by EC2 as bare metal and arm64
+    with the processor "AWS Graviton3", and offered in the region;
+  - the on-demand price from the AWS Price List API is known and at most
+    MAX_PRICE_USD; the worst case (instance + public IPv4 + root volume for
+    --max-hours) is within the approved MAXUSD and within BUDGET_USD;
+  - --approved names this exact instance type, region and limit;
+  - the vCPU quota for On-Demand Standard instances covers 64 vCPUs;
+  - the image is Canonical's Ubuntu 24.04 arm64 image (SSM public parameter,
+    owner 099720109477);
+  - no S-8 instance exists (pending, running, stopping, stopped);
+  - --ssh-pubkey is one OpenSSH PUBLIC key.
+
+The instance is created with InstanceInitiatedShutdownBehavior=terminate,
+an encrypted gp3 root volume with DeleteOnTermination, IMDSv2 only, and a
+cloud-init whose systemd timer powers it off at the deadline (creation +
+max-hours - 10 min). A power-off therefore TERMINATES it: billing stops
+even if nobody deletes it. delete terminates it explicitly and returns 0
+only when EC2 reports it terminated in 5 consecutive polls and no S-8
+volume is left.
+"""
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_cloud_init  # noqa: E402
+import vultr_provision  # noqa: E402  (health check and signed /status, shared)
+
+REGION = os.environ.get("SILA_AWS_REGION", "us-east-1")
+INSTANCE_TYPE = "c7g.metal"
+PROCESSOR = "AWS Graviton3 Processor"   # Price List attribute physicalProcessor
+VCPUS = 64
+QUOTA_CODE = "L-1216C47A"               # Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances
+AMI_PARAM = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+CANONICAL = "099720109477"
+LABEL = "sila-s8-arm64-aws"
+ROOT_GB = 20
+GP3_USD_GB_MONTH = 0.08                 # us-east-1, AWS Price List 2026-12-01
+IPV4_USD_H = 0.005                      # in-use public IPv4, AWS Price List 2026-12-01
+MAX_PRICE_USD = 2.60                    # refuse if c7g.metal costs more than this per hour
+BUDGET_USD = 10.0
+MAX_HOURS = 4.0
+DEFAULT_HOURS = 3.0
+LIVE = ["pending", "running", "stopping", "stopped", "shutting-down"]
+
+
+def aws(*args, region=REGION):
+    p = subprocess.run(["aws", *args, "--region", region, "--output", "json"], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise SystemExit(f"aws {args[0]} {args[1] if len(args) > 1 else ''}: {p.stderr.strip()[:400]}")
+    return json.loads(p.stdout or "{}")
+
+
+def instance_type():
+    d = aws("ec2", "describe-instance-types", "--instance-types", INSTANCE_TYPE)["InstanceTypes"]
+    if len(d) != 1:
+        raise SystemExit(f"{INSTANCE_TYPE} not described")
+    t = d[0]
+    if t.get("BareMetal") is not True:
+        raise SystemExit(f"{INSTANCE_TYPE} is not reported as bare metal")
+    if t.get("ProcessorInfo", {}).get("SupportedArchitectures") != ["arm64"]:
+        raise SystemExit(f"{INSTANCE_TYPE} is not arm64")
+    if t.get("VCpuInfo", {}).get("DefaultVCpus") != VCPUS:
+        raise SystemExit(f"{INSTANCE_TYPE} does not have {VCPUS} vCPUs")
+    return t
+
+
+def zones():
+    d = aws("ec2", "describe-instance-type-offerings", "--location-type", "availability-zone",
+            "--filters", f"Name=instance-type,Values={INSTANCE_TYPE}")
+    return sorted(o["Location"] for o in d.get("InstanceTypeOfferings", []))
+
+
+def price():
+    """On-demand Linux price per hour from the AWS Price List API (only in us-east-1)."""
+    loc = aws("ssm", "get-parameter", "--name", f"/aws/service/global-infrastructure/regions/{REGION}/longName")["Parameter"]["Value"]
+    filt = [f"Type=TERM_MATCH,Field={k},Value={v}" for k, v in (
+        ("instanceType", INSTANCE_TYPE), ("location", loc), ("operatingSystem", "Linux"), ("tenancy", "Shared"),
+        ("preInstalledSw", "NA"), ("capacitystatus", "Used"))]
+    items = aws("pricing", "get-products", "--service-code", "AmazonEC2", "--filters", *filt, region="us-east-1")["PriceList"]
+    found = set()
+    for raw in items:
+        it = json.loads(raw) if isinstance(raw, str) else raw
+        if it["product"]["attributes"].get("physicalProcessor") != PROCESSOR:
+            raise SystemExit(f"{INSTANCE_TYPE} is {it['product']['attributes'].get('physicalProcessor')}, not {PROCESSOR}")
+        for term in it["terms"].get("OnDemand", {}).values():
+            for dim in term["priceDimensions"].values():
+                found.add(float(dim["pricePerUnit"]["USD"]))
+    if len(found) != 1:
+        raise SystemExit(f"no unique on-demand price for {INSTANCE_TYPE} in {REGION} (found {sorted(found)})")
+    h = found.pop()
+    if not 0 < h <= MAX_PRICE_USD:
+        raise SystemExit(f"{INSTANCE_TYPE} costs ${h}/h, above the S-8 limit ${MAX_PRICE_USD}/h")
+    return h
+
+
+def hourly_total(h):
+    return h + IPV4_USD_H + ROOT_GB * GP3_USD_GB_MONTH / 730.0
+
+
+def quota():
+    return float(aws("service-quotas", "get-service-quota", "--service-code", "ec2",
+                     "--quota-code", QUOTA_CODE)["Quota"]["Value"])
+
+
+def image():
+    ami = aws("ssm", "get-parameter", "--name", AMI_PARAM)["Parameter"]["Value"]
+    imgs = aws("ec2", "describe-images", "--image-ids", ami)["Images"]
+    if len(imgs) != 1 or imgs[0].get("OwnerId") != CANONICAL or imgs[0].get("Architecture") != "arm64":
+        raise SystemExit(f"{ami} is not Canonical's arm64 image")
+    return ami
+
+
+def s8_instances():
+    d = aws("ec2", "describe-instances", "--filters", "Name=tag:sila-s8,Values=true",
+            f"Name=instance-state-name,Values={','.join(LIVE)}")
+    return [i for r in d.get("Reservations", []) for i in r.get("Instances", [])]
+
+
+def describe(iid):
+    d = aws("ec2", "describe-instances", "--instance-ids", iid)
+    xs = [i for r in d.get("Reservations", []) for i in r.get("Instances", [])]
+    return xs[0] if xs else None
+
+
+def security_group():
+    """The S-8 security group of the default VPC (22/80/443), created once if missing."""
+    vpc = aws("ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true")["Vpcs"]
+    if len(vpc) != 1:
+        raise SystemExit("no default VPC in this region")
+    vid = vpc[0]["VpcId"]
+    g = aws("ec2", "describe-security-groups", "--filters", f"Name=vpc-id,Values={vid}",
+            "Name=group-name,Values=sila-s8")["SecurityGroups"]
+    if g:
+        return g[0]["GroupId"]
+    gid = aws("ec2", "create-security-group", "--group-name", "sila-s8", "--vpc-id", vid,
+              "--description", "SILA S-8: SSH (key only), HTTP/HTTPS result endpoint",
+              "--tag-specifications", "ResourceType=security-group,Tags=[{Key=sila-s8,Value=true}]")["GroupId"]
+    aws("ec2", "authorize-security-group-ingress", "--group-id", gid, "--ip-permissions",
+        json.dumps([{"IpProtocol": "tcp", "FromPort": p, "ToPort": p, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+                    for p in (22, 80, 443)]))
+    return gid
+
+
+def quote():
+    t = instance_type()
+    h = price()
+    z = zones()
+    q = quota()
+    tot = hourly_total(h)
+    print(f"{INSTANCE_TYPE} in {REGION}: {t['ProcessorInfo'].get('Manufacturer', '')} {PROCESSOR}, bare metal, "
+          f"{VCPUS} vCPUs, {t['MemoryInfo']['SizeInMiB'] // 1024} GiB; ${h}/h on demand (AWS Price List)")
+    print(f"with public IPv4 ${IPV4_USD_H}/h and {ROOT_GB} GB gp3 root: ${tot:.4f}/h; "
+          f"2 h ${2 * tot:.2f}; worst case {DEFAULT_HOURS:g} h ${DEFAULT_HOURS * tot:.2f}, "
+          f"{MAX_HOURS:g} h ${MAX_HOURS * tot:.2f} (budget ${BUDGET_USD:g}); excl. tax, billed per second")
+    print(f"offered in: {', '.join(z) or 'none'}")
+    print(f"vCPU quota (On-Demand Standard): {q:g} of {VCPUS} needed" + ("" if q >= VCPUS else " -> request an increase first"))
+    return 0
+
+
+def create(a):
+    if not 2.0 <= a.max_hours <= MAX_HOURS:
+        raise SystemExit(f"--max-hours must be between 2 and {MAX_HOURS:g}")
+    want = f"{INSTANCE_TYPE}@{REGION}@"
+    if not a.approved.startswith(want):
+        raise SystemExit(f"--approved must be {want}<max USD> as approved by the owner")
+    try:
+        limit = float(a.approved[len(want):])
+    except ValueError:
+        raise SystemExit("--approved must end in a dollar amount")
+    if not math.isfinite(limit) or limit <= 0:
+        raise SystemExit("--approved must end in a finite, positive dollar amount")
+    ssh_pubkey = open(a.ssh_pubkey).read()
+    if "PRIVATE KEY" in ssh_pubkey:
+        raise SystemExit("--ssh-pubkey names a PRIVATE key; give the .pub file")
+    instance_type()
+    worst = hourly_total(price()) * a.max_hours
+    if worst > limit or worst > BUDGET_USD:
+        raise SystemExit(f"worst case ${worst:.2f} ({a.max_hours:g} h) exceeds the approved ${limit:g} or the budget ${BUDGET_USD:g}")
+    if not zones():
+        raise SystemExit(f"{INSTANCE_TYPE} is not offered in {REGION}")
+    if quota() < VCPUS:
+        raise SystemExit(f"vCPU quota below {VCPUS}: request an increase of {QUOTA_CODE} first")
+    if s8_instances():
+        raise SystemExit("an S-8 instance already exists; refusing to create a second one")
+    ami = image()
+    deadline = int(time.time()) + int(a.max_hours * 3600) - 600
+    user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, arch="arm64", poweroff_at=deadline)
+    gid = security_group()
+    tags = [{"Key": "sila-s8", "Value": "true"}, {"Key": "Name", "Value": LABEL},
+            {"Key": "sila-s8-delete-after", "Value": str(deadline)}]
+    ud = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "sila-s8-user-data.yaml")
+    with open(ud, "w") as f:
+        f.write(user_data)
+    d = aws("ec2", "run-instances", "--instance-type", INSTANCE_TYPE, "--image-id", ami, "--count", "1",
+            "--security-group-ids", gid, "--instance-initiated-shutdown-behavior", "terminate",
+            "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled",
+            "--block-device-mappings", json.dumps([{"DeviceName": "/dev/sda1", "Ebs": {
+                "VolumeSize": ROOT_GB, "VolumeType": "gp3", "DeleteOnTermination": True, "Encrypted": True}}]),
+            "--tag-specifications", json.dumps([{"ResourceType": r, "Tags": tags} for r in ("instance", "volume")]),
+            "--user-data", f"file://{ud}")
+    i = d["Instances"][0]
+    print(json.dumps({k: i.get(k) for k in ("InstanceId", "InstanceType", "ImageId", "LaunchTime")}, default=str))
+    print(f"power-off (= termination) deadline: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}")
+    print(f"NEXT: aws_provision.py check {i['InstanceId']}; after collecting the evidence: aws_provision.py delete {i['InstanceId']}")
+    return 0
+
+
+def show(iid):
+    i = describe(iid)
+    if not i:
+        print(f"{iid}: not found")
+        return 4
+    print(json.dumps({"InstanceId": i["InstanceId"], "State": i["State"]["Name"], "Type": i.get("InstanceType"),
+                      "PublicIp": i.get("PublicIpAddress"), "LaunchTime": i.get("LaunchTime"),
+                      "Tags": {t["Key"]: t["Value"] for t in i.get("Tags", [])}}, default=str))
+    return 0
+
+
+def check(iid, minutes, interval=30):
+    """Read-only, like vultr_provision.check: 0 = phase 1 ok, 2 = no answer in time, 3 = failure, 4 = gone."""
+    end = time.time() + minutes * 60
+    last = None
+    while True:
+        i = describe(iid)
+        state = i["State"]["Name"] if i else "gone"
+        if state in ("shutting-down", "terminated", "gone"):
+            print(f"{iid}: {state}")
+            return 4
+        ip = i.get("PublicIpAddress", "")
+        phase = vultr_provision.health(ip) if ip else None
+        line = f"ec2 state={state} ip={ip or '-'} health={phase or 'no answer'}"
+        if line != last:
+            print(time.strftime("%H:%M:%SZ", time.gmtime()), line, flush=True)
+            last = line
+        p = (phase or "").split(" ", 1)[-1]
+        if p.startswith("failed"):
+            print(f"ALERT: the server reports a failed run ({p}). Collect what is useful, then delete it.")
+            return 3
+        if p.startswith(("phase 1: ok", "phase 2", "measuring", "resuming", "evaluating", "done", "already finished")):
+            print("phase 1 ok: SSH, firewall, cloud-init, GitHub, Go, SILA and the DIT proof verified on the server")
+            return 0
+        if time.time() >= end:
+            print(f"ALERT: phase 1 not reached within {minutes:g} min (health: {phase or 'no answer'}). Delete it now.")
+            return 2
+        time.sleep(interval)
+
+
+def delete(iid, confirmations=5, polls=90, interval=None):
+    """Terminates the instance; 0 only when it reads terminated in `confirmations`
+    consecutive polls and no S-8 volume is left (billing for both has stopped)."""
+    interval = float(os.environ.get("SILA_AWS_POLL_SECONDS", "10")) if interval is None else interval
+    i = describe(iid)
+    if not i or {"Key": "sila-s8", "Value": "true"} not in i.get("Tags", []):
+        raise SystemExit(f"{iid} is not an S-8 instance; not touching it")
+    aws("ec2", "terminate-instances", "--instance-ids", iid)
+    streak = 0
+    for _ in range(polls):
+        i = describe(iid)
+        state = i["State"]["Name"] if i else "gone"
+        if state in ("terminated", "gone"):
+            streak += 1
+            if streak >= confirmations:
+                break
+        else:
+            if streak:
+                print(f"{iid}: reported {state} again after terminated; waiting for {confirmations} in a row")
+            streak = 0
+        time.sleep(interval)
+    else:
+        print(f"ALERT: {iid} not confirmed terminated; terminate it manually in the EC2 console and check billing")
+        return 1
+    vols = aws("ec2", "describe-volumes", "--filters", "Name=tag:sila-s8,Values=true")["Volumes"]
+    if vols:
+        print(f"ALERT: S-8 volumes left: {[v['VolumeId'] for v in vols]}; delete them manually")
+        return 1
+    print(f"{iid}: terminated ({confirmations} consecutive confirmations), 0 S-8 volumes; "
+          "instance, volume and public IPv4 billing stopped")
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("quote")
+    c = sub.add_parser("create")
+    c.add_argument("--lab-sha", required=True)
+    c.add_argument("--pubkey", required=True)
+    c.add_argument("--ssh-pubkey", required=True)
+    c.add_argument("--approved", required=True)
+    c.add_argument("--max-hours", type=float, default=DEFAULT_HOURS)
+    for n in ("show", "delete"):
+        sub.add_parser(n).add_argument("id")
+    k = sub.add_parser("check")
+    k.add_argument("id")
+    k.add_argument("--minutes", type=float, default=20)
+    a = ap.parse_args(argv)
+    if a.cmd in ("show", "check", "delete") and not a.id.startswith("i-"):
+        raise SystemExit("instance id must start with i-")
+    if a.cmd == "quote":
+        return quote()
+    if a.cmd == "create":
+        return create(a)
+    if a.cmd == "show":
+        return show(a.id)
+    if a.cmd == "check":
+        return check(a.id, a.minutes)
+    return delete(a.id)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
