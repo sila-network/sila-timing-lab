@@ -68,6 +68,11 @@ BUDGET_USD = 10.0
 MAX_HOURS = 4.0
 DEFAULT_HOURS = 3.0
 LIVE = ["pending", "running", "stopping", "stopped", "shutting-down"]
+# External deadline, independent of the guest: an EventBridge Scheduler
+# one-time schedule calls ec2:TerminateInstances with this role
+# (docs/aws/deadline-*.json) and deletes itself afterwards.
+SCHEDULER_ROLE = os.environ.get("SILA_AWS_SCHEDULER_ROLE_ARN", "")
+TERMINATE_TARGET = "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances"
 
 
 def aws(*args, region=REGION):
@@ -196,6 +201,8 @@ def create(a):
         raise SystemExit("--approved must end in a dollar amount")
     if not math.isfinite(limit) or limit <= 0:
         raise SystemExit("--approved must end in a finite, positive dollar amount")
+    if not SCHEDULER_ROLE.startswith("arn:aws:iam::") or not SCHEDULER_ROLE.endswith(":role/sila-s8-aws-deadline"):
+        raise SystemExit("SILA_AWS_SCHEDULER_ROLE_ARN must name the role sila-s8-aws-deadline (external deadline)")
     ssh_pubkey = open(a.ssh_pubkey).read()
     if "PRIVATE KEY" in ssh_pubkey:
         raise SystemExit("--ssh-pubkey names a PRIVATE key; give the .pub file")
@@ -226,10 +233,35 @@ def create(a):
             "--tag-specifications", json.dumps([{"ResourceType": r, "Tags": tags} for r in ("instance", "volume")]),
             "--user-data", f"file://{ud}")
     i = d["Instances"][0]
+    iid = i["InstanceId"]
     print(json.dumps({k: i.get(k) for k in ("InstanceId", "InstanceType", "ImageId", "LaunchTime")}, default=str))
-    print(f"power-off (= termination) deadline: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}")
+    try:
+        external_deadline(iid, deadline)
+    except SystemExit as e:
+        # Without the external deadline the cost bound does not hold: stop now.
+        print(f"ALERT: external deadline not set ({e}); terminating {iid} now")
+        aws("ec2", "terminate-instances", "--instance-ids", iid)
+        raise SystemExit(f"{iid} terminated: the external deadline could not be set")
+    print(f"termination deadline (EventBridge Scheduler and guest power-off): {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}")
     print(f"NEXT: aws_provision.py check {i['InstanceId']}; after collecting the evidence: aws_provision.py delete {i['InstanceId']}")
     return 0
+
+
+def external_deadline(iid, deadline):
+    """One-time schedule that terminates the instance at the deadline even if
+    the guest never boots and nobody acts; verified after creation."""
+    name = f"sila-s8-{iid}"
+    at = time.strftime("at(%Y-%m-%dT%H:%M:%S)", time.gmtime(deadline))
+    target = {"Arn": TERMINATE_TARGET, "RoleArn": SCHEDULER_ROLE, "Input": json.dumps({"InstanceIds": [iid]})}
+    aws("scheduler", "create-schedule", "--name", name, "--schedule-expression", at,
+        "--schedule-expression-timezone", "UTC", "--flexible-time-window", json.dumps({"Mode": "OFF"}),
+        "--action-after-completion", "DELETE", "--target", json.dumps(target))
+    g = aws("scheduler", "get-schedule", "--name", name)
+    if (g.get("State") != "ENABLED" or g.get("ScheduleExpression") != at
+            or json.loads(g.get("Target", {}).get("Input", "{}")) != {"InstanceIds": [iid]}
+            or g.get("Target", {}).get("Arn") != TERMINATE_TARGET):
+        raise SystemExit(f"schedule {name} does not match")
+    print(f"external deadline: schedule {name} {at} UTC -> ec2:TerminateInstances {iid} (verified)")
 
 
 def show(iid):

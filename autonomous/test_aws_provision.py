@@ -76,6 +76,18 @@ if (svc, op) == ("ec2", "run-instances"):
     st["user_data"] = open(ud[len("file://"):]).read()
     st["run"] = args; json.dump(st, open(st_path, "w"))
     out({"Instances": [{"InstanceId": "i-0123456789abcdef0", "InstanceType": "c7g.metal", "ImageId": st["ami"]}]})
+if (svc, op) == ("scheduler", "create-schedule"):
+    if st.get("sched_fail"):
+        err("AccessDeniedException")
+    st["schedule"] = {"Name": arg("--name"), "State": "ENABLED", "ScheduleExpression": arg("--schedule-expression"),
+                      "Target": json.loads(arg("--target")), "tz": arg("--schedule-expression-timezone"),
+                      "after": arg("--action-after-completion"), "window": json.loads(arg("--flexible-time-window"))}
+    json.dump(st, open(st_path, "w")); out({"ScheduleArn": "arn:aws:scheduler:us-east-1:1:schedule/default/" + arg("--name")})
+if (svc, op) == ("scheduler", "get-schedule"):
+    sc = dict(st["schedule"])
+    if st.get("sched_mismatch"):
+        sc["Target"] = dict(sc["Target"], Input=json.dumps({"InstanceIds": ["i-other"]}))
+    out(sc)
 if (svc, op) == ("ec2", "terminate-instances"):
     st["terminated"] = arg("--instance-ids"); json.dump(st, open(st_path, "w"))
     out({"TerminatingInstances": []})
@@ -112,12 +124,16 @@ def expect(name, got, want):
     fails += not ok
 
 
-def run(st, *args):
+ROLE = "arn:aws:iam::111122223333:role/sila-s8-aws-deadline"
+
+
+def run(st, *args, role=True):
     json.dump(st, open(state_path, "w"))
     open(log_path, "w").close()
     p = subprocess.run([sys.executable, "-I", os.path.join(here, "aws_provision.py"), *args], capture_output=True, text=True,
                        env={**os.environ, "PATH": bindir + ":" + os.environ["PATH"], "FAKE_AWS_STATE": state_path,
-                            "FAKE_AWS_LOG": log_path, "SILA_AWS_POLL_SECONDS": "0", "RUNNER_TEMP": tmp})
+                            "FAKE_AWS_LOG": log_path, "SILA_AWS_POLL_SECONDS": "0", "RUNNER_TEMP": tmp,
+                            "SILA_AWS_SCHEDULER_ROLE_ARN": ROLE if role else ""})
     calls = [json.loads(l) for l in open(log_path)]
     return p.returncode, p.stdout + p.stderr, calls, json.load(open(state_path))
 
@@ -203,10 +219,25 @@ expect("runcmd: deadline timer enabled before fetching; fetch failure recorded",
        (ud.index("enable --now sila-s8-deadline.timer") < ud.index("/opt/sila-s8/fetch.sh ||"), "fetch-failed" in ud), (True, True))
 expect("cloud-init deadline equals the tag",
        time.strftime("OnCalendar=%Y-%m-%d %H:%M:%S UTC", time.gmtime(dl)) in ud, True)
+sc = st["schedule"]
+expect("external deadline: one-time EventBridge schedule terminating exactly this instance at the deadline",
+       (sc["Name"], sc["ScheduleExpression"], sc["tz"], sc["window"], sc["after"], sc["Target"]["Arn"], json.loads(sc["Target"]["Input"]), sc["Target"]["RoleArn"]),
+       ("sila-s8-i-0123456789abcdef0", time.strftime("at(%Y-%m-%dT%H:%M:%S)", time.gmtime(dl)), "UTC", {"Mode": "OFF"}, "DELETE",
+        "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances", {"InstanceIds": ["i-0123456789abcdef0"]}, ROLE))
+expect("external deadline created right after launch", [c[:2] for c in calls].index(["scheduler", "create-schedule"]) ==
+       [c[:2] for c in calls].index(["ec2", "run-instances"]) + 1, True)
+rc, out, calls, st = run(base(), *C, *OK, role=False)
+expect("create refused without the deadline role; nothing created", (rc != 0, created(calls)), (True, []))
+rc, out, calls, st = run({**base(), "sched_fail": True}, *C, *OK)
+expect("schedule creation fails -> instance terminated at once, exit != 0",
+       (rc != 0, st.get("terminated"), "external deadline could not be set" in out), (True, "i-0123456789abcdef0", True))
+rc, out, calls, st = run({**base(), "sched_mismatch": True}, *C, *OK)
+expect("schedule does not verify -> instance terminated at once, exit != 0", (rc != 0, st.get("terminated")), (True, "i-0123456789abcdef0"))
+rc, out, calls, st = run(base(), *C, *OK)
 expect("security group created once with 22/80/443 and tagged", st["sg"], True)
 rc2, out2, calls2, st2 = run({**base(), "sg": True}, *C, *OK)
 expect("existing security group is reused", any(c[:2] == ["ec2", "create-security-group"] for c in calls2), False)
-expect("create never terminates anything", any(c[:2] == ["ec2", "terminate-instances"] for c in calls), False)
+expect("a successful create terminates nothing", any(c[:2] == ["ec2", "terminate-instances"] for c in calls), False)
 
 # delete: settled only after 5 consecutive "terminated" and no S-8 volume left.
 s = base(); s["states"] = ["running"] + ["terminated"] * 5

@@ -48,18 +48,32 @@ embedding the files, and its output is unchanged.
 
 ## Automatic deletion and billing stop
 
-1. The instance is created with `InstanceInitiatedShutdownBehavior=terminate`.
-   The cloud-init installs a systemd timer, `sila-s8-deadline.timer`, set to
-   an absolute UTC time (creation + max-hours − 10 min, persistent across
-   reboots), which powers the machine off. A power-off terminates the
-   instance, so **billing stops at the deadline even if nobody acts**.
-2. The root volume has `DeleteOnTermination`. No Elastic IP is used: the
-   public IPv4 is released when the instance terminates.
-3. `aws_provision.py delete <id>` (after the evidence has been collected)
-   terminates the instance. It returns 0 only after EC2 reports it
-   `terminated` in 5 consecutive polls and no volume tagged `sila-s8` is left.
-   That is the billing-stop check for instance, volume and IPv4.
-4. Recommended once (free): an AWS Budgets alert at $10.
+Two deadlines, each enough on its own, both at creation + max-hours − 10 min:
+
+1. **External, independent of the server:** right after launch,
+   `aws_provision.py` creates an EventBridge Scheduler one-time schedule,
+   `sila-s8-<instance id>`, which calls `ec2:TerminateInstances` for this
+   instance at the deadline and then deletes itself. The tool reads the
+   schedule back and checks it. If creating or verifying it fails, the tool
+   terminates the instance at once and exits with an error. The deadline
+   therefore holds even if the server never boots, cloud-init hangs, or the
+   workflow has ended. (EventBridge pricing page: 14,000,000 free scheduler
+   invocations per month, so the cost is effectively $0.)
+2. **On the server:** the instance is created with
+   `InstanceInitiatedShutdownBehavior=terminate`. The cloud-init enables a
+   systemd timer, `sila-s8-deadline.timer` (absolute UTC time, persistent
+   across reboots), as its first step; the timer powers the machine off,
+   which terminates the instance.
+
+The root volume has `DeleteOnTermination`. No Elastic IP is used: the public
+IPv4 is released when the instance terminates.
+
+`aws_provision.py delete <id>` (after the evidence has been collected)
+terminates the instance earlier. It returns 0 only after EC2 reports it
+`terminated` in 5 consecutive polls and no volume tagged `sila-s8` is left.
+That is the billing-stop check for instance, volume and IPv4.
+
+Recommended once (free): an AWS Budgets alert at $10.
 
 ## Owner setup (each step needs the owner's decision)
 
@@ -78,10 +92,17 @@ embedding the files, and its output is unchanged.
      root volume of at most 20 GB gp3, encrypted, at baseline IOPS and
      throughput, and termination of `sila-s8` instances only. No IAM
      actions and no Elastic IP. `aws_provision.py` refuses any other region.
-5. GitHub → this repository → Settings → Environments: create `sila-s8-aws`
+5. IAM role `sila-s8-aws-deadline` (used only by EventBridge Scheduler):
+   - trust policy: [`docs/aws/deadline-trust-policy.json`](aws/deadline-trust-policy.json);
+   - permissions: [`docs/aws/deadline-permissions-policy.json`](aws/deadline-permissions-policy.json)
+     (terminate instances tagged `sila-s8` in us-east-1, nothing else).
+   The provisioning role may pass only this role, and only to
+   `scheduler.amazonaws.com`.
+6. GitHub → this repository → Settings → Environments: create `sila-s8-aws`
    with the owner as **required reviewer**, so every run waits for approval.
-6. Repository variables (not secrets): `SILA_AWS_ROLE_ARN` (role ARN) and
-   optionally `SILA_AWS_REGION` (default `us-east-1`).
+7. Repository variables (not secrets): `SILA_AWS_ROLE_ARN` (provisioning
+   role), `SILA_AWS_SCHEDULER_ROLE_ARN` (deadline role); `SILA_AWS_REGION`
+   stays `us-east-1`.
 
 ## Procedure (after approval)
 
@@ -103,5 +124,6 @@ embedding the files, and its output is unchanged.
   not, collect the evidence over SSH.
 - That AWS grants the quota increase.
 
-`check` reports the first point within 20 minutes. The deadline timer
-bounds the cost in every case.
+`check` reports the first point within 20 minutes. The external
+EventBridge deadline bounds the cost in every case, including a server
+that never boots.

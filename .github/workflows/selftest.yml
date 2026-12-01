@@ -194,6 +194,7 @@ jobs:
           grep -q "github.ref == 'refs/heads/main'" $w
           grep -q 'environment: sila-s8-aws' $w
           grep -q 'id-token: write' $w
+          grep -q 'SILA_AWS_SCHEDULER_ROLE_ARN: ${{ vars.SILA_AWS_SCHEDULER_ROLE_ARN }}' $w
           if grep -nE '^\s+(push|pull_request|pull_request_target|schedule|workflow_run):' $w; then echo "::error::automatic trigger"; exit 1; fi
           if grep -n 'secrets\.' $w; then echo "::error::the AWS workflow must not use stored secrets"; exit 1; fi
           python3 - <<'PY'
@@ -206,7 +207,16 @@ jobs:
           p = json.load(open("docs/aws/permissions-policy.json"))["Statement"]
           acts = [a for s in p for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
           assert all(s["Effect"] == "Allow" for s in p)
-          assert not any(a == "*" or a.endswith(":*") or a.startswith(("iam:", "ec2:AllocateAddress", "ec2:Modify")) for a in acts), acts
+          assert not any(a == "*" or a.endswith(":*") or a.startswith(("ec2:AllocateAddress", "ec2:Modify")) for a in acts), acts
+          iam = [s for s in p if any(a.startswith("iam:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
+          assert len(iam) == 1 and iam[0]["Action"] == "iam:PassRole" and iam[0]["Resource"] == "arn:aws:iam::*:role/sila-s8-aws-deadline"
+          assert iam[0]["Condition"] == {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}
+          sch = [s for s in p if "scheduler:CreateSchedule" in s["Action"]][0]
+          assert sch["Resource"] == "arn:aws:scheduler:us-east-1:*:schedule/default/sila-s8-*"
+          dt = json.load(open("docs/aws/deadline-trust-policy.json"))["Statement"]
+          assert len(dt) == 1 and dt[0]["Principal"] == {"Service": "scheduler.amazonaws.com"}
+          dp = json.load(open("docs/aws/deadline-permissions-policy.json"))["Statement"]
+          assert len(dp) == 1 and dp[0]["Action"] == "ec2:TerminateInstances" and dp[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
           run_inst = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:instance/*"]
           assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "us-east-1"}
           term = [s for s in p if s["Action"] == "ec2:TerminateInstances"]
