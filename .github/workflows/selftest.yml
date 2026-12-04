@@ -211,6 +211,10 @@ jobs:
           iam = [s for s in p if any(a.startswith("iam:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
           assert len(iam) == 1 and iam[0]["Action"] == "iam:PassRole" and iam[0]["Resource"] == "arn:aws:iam::*:role/sila-s8-aws-deadline"
           assert iam[0]["Condition"] == {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}
+          lam = [s for s in p if any(a.startswith("lambda:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
+          assert lam == [{"Sid": "VerifyTheReaperReadOnly", "Effect": "Allow", "Action": "lambda:GetFunction",
+                          "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"}], lam   # read-only: create() verifies the reaper
+          assert "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*" == [s for s in p if "scheduler:GetSchedule" in s["Action"]][0]["Resource"]  # covers sila-s8-reaper
           sch = [s for s in p if "scheduler:CreateSchedule" in s["Action"]][0]
           assert sch["Resource"] == "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*"
           dt = json.load(open("docs/aws/deadline-trust-policy.json"))["Statement"]

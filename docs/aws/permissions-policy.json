@@ -186,6 +186,12 @@
           "aws:RequestedRegion": "eu-north-1"
         }
       }
+    },
+    {
+      "Sid": "VerifyTheReaperReadOnly",
+      "Effect": "Allow",
+      "Action": "lambda:GetFunction",
+      "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"
     }
   ]
 }
