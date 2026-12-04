@@ -11,6 +11,12 @@
           "ec2:ResourceTag/sila-s8": "true"
         }
       }
+    },
+    {
+      "Sid": "InvokeOnlyTheReaper",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"
     }
   ]
 }

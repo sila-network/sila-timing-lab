@@ -79,6 +79,12 @@ LIVE = ["pending", "running", "stopping", "stopped", "shutting-down"]
 # (docs/aws/deadline-*.json) and deletes itself afterwards.
 SCHEDULER_ROLE = os.environ.get("SILA_AWS_SCHEDULER_ROLE_ARN", "")
 TERMINATE_TARGET = "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances"
+# Durable cleanup installed before any launch (aws_reaper_lambda.py): a Lambda
+# function run every 10 minutes by a recurring schedule; create() refuses
+# unless both exist and the schedule is enabled.
+REAPER = "sila-s8-aws-reaper"
+REAPER_SCHEDULE = "sila-s8-reaper"
+DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "aws")
 
 
 # Optional named profile (e.g. one from `aws login --profile sila-s8`); an
@@ -229,6 +235,8 @@ def create(a):
         raise SystemExit(f"vCPU quota below {VCPUS}: request an increase of {QUOTA_CODE} first")
     if s8_instances():
         raise SystemExit("an S-8 instance already exists; refusing to create a second one")
+    if not reaper_ok():
+        raise SystemExit(f"durable cleanup not installed or not enabled ({REAPER}, schedule {REAPER_SCHEDULE}): run install-reaper first")
     ami = image()
     deadline = int(time.time()) + int(a.max_hours * 3600) - 600
     user_data = build_cloud_init.build(a.pubkey, a.lab_sha, ssh_pubkey, arch="arm64", poweroff_at=deadline, fetch=True)
@@ -238,13 +246,23 @@ def create(a):
     ud = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "sila-s8-user-data.yaml")
     with open(ud, "w") as f:
         f.write(user_data)
-    d = aws("ec2", "run-instances", "--instance-type", INSTANCE_TYPE, "--image-id", ami, "--count", "1",
+    token = f"sila-s8-{deadline}"
+    try:
+        d = aws("ec2", "run-instances", "--instance-type", INSTANCE_TYPE, "--image-id", ami, "--count", "1",
+                "--client-token", token,
             "--security-group-ids", gid, "--instance-initiated-shutdown-behavior", "terminate",
             "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled",
             "--block-device-mappings", json.dumps([{"DeviceName": "/dev/sda1", "Ebs": {
                 "VolumeSize": ROOT_GB, "VolumeType": "gp3", "DeleteOnTermination": True, "Encrypted": True}}]),
-            "--tag-specifications", json.dumps([{"ResourceType": r, "Tags": tags} for r in ("instance", "volume")]),
-            "--user-data", f"file://{ud}")
+                "--tag-specifications", json.dumps([{"ResourceType": r, "Tags": tags} for r in ("instance", "volume")]),
+                "--user-data", f"file://{ud}")
+    except SystemExit as e:
+        # The launch may have been accepted although its answer was lost:
+        # find it by its tag and terminate it (the reaper is the backstop).
+        live = s8_instances()
+        if live:
+            aws("ec2", "terminate-instances", "--instance-ids", *[x["InstanceId"] for x in live])
+        raise SystemExit(f"run-instances failed ({e}); S-8 instances found and terminated: {[x['InstanceId'] for x in live]}")
     i = d["Instances"][0]
     iid = i["InstanceId"]
     print(json.dumps({k: i.get(k) for k in ("InstanceId", "InstanceType", "ImageId", "LaunchTime")}, default=str))
@@ -275,6 +293,67 @@ def external_deadline(iid, deadline):
             or g.get("Target", {}).get("Arn") != TERMINATE_TARGET):
         raise SystemExit(f"schedule {name} does not match")
     print(f"external deadline: schedule {name} {at} UTC -> ec2:TerminateInstances {iid} (verified)")
+
+
+def reaper_ok():
+    try:
+        f = aws("lambda", "get-function", "--function-name", REAPER)["Configuration"]
+        g = aws("scheduler", "get-schedule", "--name", REAPER_SCHEDULE)
+    except SystemExit:
+        return False
+    return (f.get("State") in (None, "Active") and g.get("State") == "ENABLED"
+            and g.get("Target", {}).get("Arn") == f.get("FunctionArn") and g.get("ScheduleExpression") == "rate(10 minutes)")
+
+
+def install_reaper():
+    """One-time, free: Lambda role + function + recurring schedule (idempotent)."""
+    import tempfile
+    import zipfile
+    acc = aws("sts", "get-caller-identity")["Account"]
+    trust = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"},
+                         "Action": "sts:AssumeRole", "Condition": {"StringEquals": {"aws:SourceAccount": acc}}}]})
+    try:
+        role = aws("iam", "get-role", "--role-name", REAPER)["Role"]["Arn"]
+    except SystemExit:
+        role = aws("iam", "create-role", "--role-name", REAPER, "--assume-role-policy-document", trust,
+                   "--tags", "Key=sila-s8,Value=true", "--description", "SILA S-8 reaper Lambda")["Role"]["Arn"]
+    aws("iam", "put-role-policy", "--role-name", REAPER, "--policy-name", "reap-sila-s8-only",
+        "--policy-document", f"file://{os.path.join(DOCS, 'reaper-permissions-policy.json')}")
+    if not SCHEDULER_ROLE.endswith(":role/sila-s8-aws-deadline"):
+        raise SystemExit("SILA_AWS_SCHEDULER_ROLE_ARN must name the role sila-s8-aws-deadline")
+    aws("iam", "put-role-policy", "--role-name", "sila-s8-aws-deadline", "--policy-name", "terminate-sila-s8-only",
+        "--policy-document", f"file://{os.path.join(DOCS, 'deadline-permissions-policy.json')}")
+    z = os.path.join(tempfile.mkdtemp(), "reaper.zip")
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.write(os.path.join(os.path.dirname(os.path.abspath(__file__)), "aws_reaper_lambda.py"), "aws_reaper_lambda.py")
+    try:
+        fn = aws("lambda", "get-function", "--function-name", REAPER)["Configuration"]["FunctionArn"]
+        aws("lambda", "update-function-code", "--function-name", REAPER, "--zip-file", f"fileb://{z}")
+    except SystemExit:
+        for _ in range(12):  # a new role needs a few seconds before Lambda accepts it
+            try:
+                fn = aws("lambda", "create-function", "--function-name", REAPER, "--runtime", "python3.13",
+                         "--architectures", "arm64", "--handler", "aws_reaper_lambda.handler", "--role", role,
+                         "--timeout", "60", "--memory-size", "128", "--zip-file", f"fileb://{z}",
+                         "--tags", "sila-s8=true")["FunctionArn"]
+                break
+            except SystemExit:
+                time.sleep(float(os.environ.get("SILA_AWS_POLL_SECONDS", "10")))
+        else:
+            raise SystemExit(f"could not create {REAPER}")
+    target = json.dumps({"Arn": fn, "RoleArn": SCHEDULER_ROLE})
+    args = ["--name", REAPER_SCHEDULE, "--schedule-expression", "rate(10 minutes)", "--state", "ENABLED",
+            "--flexible-time-window", json.dumps({"Mode": "OFF"}), "--target", target]
+    try:
+        aws("scheduler", "get-schedule", "--name", REAPER_SCHEDULE)
+        aws("scheduler", "update-schedule", *args)
+    except SystemExit:
+        aws("scheduler", "create-schedule", *args)
+    if not reaper_ok():
+        raise SystemExit("reaper installed but does not verify")
+    print(f"durable cleanup installed and verified: {REAPER} every 10 minutes (terminates sila-s8 instances past their "
+          f"deadline or 4 h old, deletes unattached sila-s8 volumes)")
+    return 0
 
 
 def show(iid):
@@ -341,6 +420,11 @@ def delete(iid, confirmations=5, polls=90, interval=None):
     else:
         print(f"ALERT: {iid} not confirmed terminated; terminate it manually in the EC2 console and check billing")
         return 1
+    left = aws("ec2", "describe-volumes", "--filters", "Name=tag:sila-s8,Values=true", "Name=status,Values=available")["Volumes"]
+    for v in left:  # e.g. launched with DeleteOnTermination=false
+        aws("ec2", "delete-volume", "--volume-id", v["VolumeId"])
+        print(f"deleted leftover S-8 volume {v['VolumeId']}")
+    time.sleep(interval)
     vols = aws("ec2", "describe-volumes", "--filters", "Name=tag:sila-s8,Values=true")["Volumes"]
     if vols:
         print(f"ALERT: S-8 volumes left: {[v['VolumeId'] for v in vols]}; delete them manually")
@@ -360,6 +444,8 @@ def main(argv):
     c.add_argument("--ssh-pubkey", required=True)
     c.add_argument("--approved", required=True)
     c.add_argument("--max-hours", type=float, default=DEFAULT_HOURS)
+    sub.add_parser("install-reaper")
+    sub.add_parser("reaper-status")
     for n in ("show", "delete"):
         sub.add_parser(n).add_argument("id")
     k = sub.add_parser("check")
@@ -370,6 +456,12 @@ def main(argv):
         raise SystemExit("instance id must start with i-")
     if a.cmd == "quote":
         return quote()
+    if a.cmd == "install-reaper":
+        return install_reaper()
+    if a.cmd == "reaper-status":
+        ok = reaper_ok()
+        print(f"durable cleanup {REAPER}: {'installed and enabled' if ok else 'NOT installed or not enabled'}")
+        return 0 if ok else 1
     if a.cmd == "create":
         return create(a)
     if a.cmd == "show":

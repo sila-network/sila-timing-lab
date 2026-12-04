@@ -174,6 +174,18 @@
           "iam:PassedToService": "scheduler.amazonaws.com"
         }
       }
+    },
+    {
+      "Sid": "DeleteOnlyLeftoverS8Volumes",
+      "Effect": "Allow",
+      "Action": "ec2:DeleteVolume",
+      "Resource": "arn:aws:ec2:*:*:volume/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/sila-s8": "true",
+          "aws:RequestedRegion": "eu-north-1"
+        }
+      }
     }
   ]
 }

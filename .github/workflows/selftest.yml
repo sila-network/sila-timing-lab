@@ -188,7 +188,7 @@ jobs:
 
       - name: AWS fallback (c7g.metal) - provisioning, workflow guards, IAM policies, deadline cloud-init
         run: |
-          python3 -m py_compile autonomous/aws_provision.py
+          python3 -m py_compile autonomous/aws_provision.py autonomous/aws_reaper_lambda.py
           python3 -I autonomous/test_aws_provision.py
           w=.github/workflows/s8-aws.yml
           grep -q "github.ref == 'refs/heads/main'" $w
@@ -216,14 +216,22 @@ jobs:
           dt = json.load(open("docs/aws/deadline-trust-policy.json"))["Statement"]
           assert len(dt) == 1 and dt[0]["Principal"] == {"Service": "scheduler.amazonaws.com"}
           dp = json.load(open("docs/aws/deadline-permissions-policy.json"))["Statement"]
-          assert len(dp) == 1 and dp[0]["Action"] == "ec2:TerminateInstances" and dp[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
+          assert len(dp) == 2 and dp[0]["Action"] == "ec2:TerminateInstances" and dp[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
+          assert dp[1] == {"Sid": "InvokeOnlyTheReaper", "Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"}
+          rp = json.load(open("docs/aws/reaper-permissions-policy.json"))["Statement"]
+          racts = sorted(a for s in rp for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))
+          assert racts == sorted(["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:TerminateInstances", "ec2:DeleteVolume",
+                                  "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]), racts
+          for s in rp:
+              if s["Action"] in ("ec2:TerminateInstances", "ec2:DeleteVolume"):
+                  assert s["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"} and ":eu-north-1:" in s["Resource"], s
           run_inst = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:instance/*"]
           assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
           term = [s for s in p if s["Action"] == "ec2:TerminateInstances"]
           assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
           img = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*::image/*"]
           assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "eu-north-1"}
-          mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances"}
+          mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances", "ec2:DeleteVolume"}
           for s in p:
               if isinstance(s["Action"], str) and s["Action"] in mut:
                   assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "eu-north-1", s["Sid"]

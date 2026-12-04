@@ -72,10 +72,39 @@ if (svc, op) == ("ec2", "describe-instances"):
              "PublicIpAddress": "203.0.113.7", "Tags": st.get("tags", [{"Key": "sila-s8", "Value": "true"}])}]}]})
     out({"Reservations": [{"Instances": st["existing"]}] if st["existing"] else []})
 if (svc, op) == ("ec2", "run-instances"):
+    if st.get("run_lost"):  # EC2 accepted the launch, the answer never arrived
+        st["existing"] = [{"InstanceId": "i-0lost000000000000"}]; json.dump(st, open(st_path, "w")); err("Read timeout on endpoint URL")
     ud = arg("--user-data")
     st["user_data"] = open(ud[len("file://"):]).read()
     st["run"] = args; json.dump(st, open(st_path, "w"))
     out({"Instances": [{"InstanceId": "i-0123456789abcdef0", "InstanceType": "c7g.metal", "ImageId": st["ami"]}]})
+if (svc, op) == ("sts", "get-caller-identity"):
+    out({"Account": "111122223333"})
+if (svc, op) == ("iam", "get-role"):
+    if arg("--role-name") in st.get("roles", []):
+        out({"Role": {"Arn": "arn:aws:iam::111122223333:role/" + arg("--role-name")}})
+    err("NoSuchEntity")
+if (svc, op) == ("iam", "create-role"):
+    st.setdefault("roles", []).append(arg("--role-name")); json.dump(st, open(st_path, "w"))
+    out({"Role": {"Arn": "arn:aws:iam::111122223333:role/" + arg("--role-name")}})
+if (svc, op) == ("iam", "put-role-policy"):
+    st.setdefault("policies", {})[arg("--role-name")] = arg("--policy-document"); json.dump(st, open(st_path, "w")); out({})
+REAPER_ARN = "arn:aws:lambda:us-east-1:111122223333:function:sila-s8-aws-reaper"
+if (svc, op) == ("lambda", "get-function"):
+    if st.get("reaper_fn"):
+        out({"Configuration": {"FunctionArn": REAPER_ARN, "State": "Active"}})
+    err("ResourceNotFoundException")
+if (svc, op) in (("lambda", "create-function"), ("lambda", "update-function-code")):
+    st["reaper_fn"] = True; st["reaper_zip"] = arg("--zip-file"); json.dump(st, open(st_path, "w")); out({"FunctionArn": REAPER_ARN})
+if (svc, op) in (("scheduler", "get-schedule"), ("scheduler", "update-schedule"), ("scheduler", "create-schedule")) and arg("--name") == "sila-s8-reaper":
+    if op == "get-schedule":
+        if not st.get("reaper_sched"):
+            err("ResourceNotFoundException")
+        out(st["reaper_sched"])
+    st["reaper_sched"] = {"State": arg("--state"), "ScheduleExpression": arg("--schedule-expression"), "Target": json.loads(arg("--target"))}
+    json.dump(st, open(st_path, "w")); out({})
+if (svc, op) == ("ec2", "delete-volume"):
+    st.setdefault("deleted_vols", []).append(arg("--volume-id")); st["volumes"] = []; json.dump(st, open(st_path, "w")); out({})
 if (svc, op) == ("scheduler", "create-schedule"):
     if st.get("sched_fail"):
         err("AccessDeniedException")
@@ -114,7 +143,9 @@ def base():
                       "ProcessorInfo": {"SupportedArchitectures": ["arm64"], "Manufacturer": "AWS"}},
             "zones": ["us-east-1a", "us-east-1b"], "ami": "ami-0abc", "prices": [price_item()], "quota": 64,
             "images": [{"ImageId": "ami-0abc", "OwnerId": "099720109477", "Architecture": "arm64"}],
-            "existing": [], "sg": False}
+            "existing": [], "sg": False, "reaper_fn": True,
+            "reaper_sched": {"State": "ENABLED", "ScheduleExpression": "rate(10 minutes)",
+                             "Target": {"Arn": "arn:aws:lambda:us-east-1:111122223333:function:sila-s8-aws-reaper"}}}
 
 
 def expect(name, got, want):
@@ -237,7 +268,56 @@ rc, out, calls, st = run(base(), *C, *OK)
 expect("security group created once with 22/80/443 and tagged", st["sg"], True)
 rc2, out2, calls2, st2 = run({**base(), "sg": True}, *C, *OK)
 expect("existing security group is reused", any(c[:2] == ["ec2", "create-security-group"] for c in calls2), False)
+expect("launch is idempotent (client token)", "--client-token" in run_args and arg("--client-token").startswith("sila-s8-"), True)
 expect("a successful create terminates nothing", any(c[:2] == ["ec2", "terminate-instances"] for c in calls), False)
+
+# Durable cleanup (Codex P1 on 3bdc57a): installed before any launch, independent of the provisioner.
+for name, mut in [("reaper function missing", lambda s: s.update(reaper_fn=False)),
+                  ("reaper schedule missing", lambda s: s.update(reaper_sched=None)),
+                  ("reaper schedule disabled", lambda s: s["reaper_sched"].update(State="DISABLED")),
+                  ("reaper schedule targets something else", lambda s: s["reaper_sched"]["Target"].update(Arn="arn:aws:lambda:x:1:function:other"))]:
+    s = base(); mut(s)
+    rc, out, calls, st = run(s, *C, *OK)
+    expect(f"create refused: {name}; nothing created", (rc != 0, "install-reaper" in out, created(calls)), (True, True, []))
+rc, out, calls, st = run({**base(), "run_lost": True}, *C, *OK)
+expect("run-instances answer lost: the accepted launch is found by tag and terminated at once",
+       (rc != 0, st.get("terminated"), "i-0lost000000000000" in out), (True, "i-0lost000000000000", True))
+s = {**base(), "reaper_fn": False, "reaper_sched": None}
+rc, out, calls, st = run(s, "install-reaper")
+expect("install-reaper: role, function and a 10-minute schedule created and verified",
+       (rc, "sila-s8-aws-reaper" in st.get("roles", []), st["reaper_sched"]["ScheduleExpression"], st["reaper_sched"]["State"],
+        st["reaper_sched"]["Target"]["RoleArn"], "verified" in out), (0, True, "rate(10 minutes)", "ENABLED", ROLE, True))
+expect("install-reaper: least-privilege policies from docs/aws applied",
+       (st["policies"]["sila-s8-aws-reaper"].endswith("reaper-permissions-policy.json"),
+        st["policies"]["sila-s8-aws-deadline"].endswith("deadline-permissions-policy.json")), (True, True))
+rc, out, calls, st = run({**base(), "roles": ["sila-s8-aws-reaper"]}, "install-reaper")
+expect("install-reaper is idempotent (existing role and function updated, nothing created twice)",
+       (rc, st.get("roles"), any(c[:2] == ["iam", "create-role"] for c in calls), any(c[:2] == ["lambda", "create-function"] for c in calls)),
+       (0, ["sila-s8-aws-reaper"], False, False))
+rc, out, calls, st = run({**base(), "reaper_fn": False}, "reaper-status")
+expect("reaper-status reports a missing reaper with exit 1", (rc, "NOT installed" in out), (1, True))
+
+# The reaper's decision (pure function; the Lambda only lists, terminates and deletes).
+sys.path.insert(0, here)
+import aws_reaper_lambda as R
+now = 2_000_000_000
+L = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+inst = [
+    {"InstanceId": "i-past", "State": {"Name": "running"}, "LaunchTime": L(now - 3600), "Tags": [{"Key": "sila-s8", "Value": "true"}, {"Key": "sila-s8-delete-after", "Value": str(now - 1)}]},
+    {"InstanceId": "i-future", "State": {"Name": "running"}, "LaunchTime": L(now - 3600), "Tags": [{"Key": "sila-s8", "Value": "true"}, {"Key": "sila-s8-delete-after", "Value": str(now + 600)}]},
+    {"InstanceId": "i-notag-old", "State": {"Name": "pending"}, "LaunchTime": L(now - 4 * 3600 - 1), "Tags": [{"Key": "sila-s8", "Value": "true"}]},
+    {"InstanceId": "i-notag-young", "State": {"Name": "running"}, "LaunchTime": L(now - 600), "Tags": [{"Key": "sila-s8", "Value": "true"}]},
+    {"InstanceId": "i-badtag-old", "State": {"Name": "stopped"}, "LaunchTime": L(now - 5 * 3600), "Tags": [{"Key": "sila-s8", "Value": "true"}, {"Key": "sila-s8-delete-after", "Value": "x"}]},
+    {"InstanceId": "i-tag-too-late", "State": {"Name": "running"}, "LaunchTime": L(now - 4 * 3600 - 5), "Tags": [{"Key": "sila-s8", "Value": "true"}, {"Key": "sila-s8-delete-after", "Value": str(now + 99999)}]},
+    {"InstanceId": "i-foreign", "State": {"Name": "running"}, "LaunchTime": L(now - 99 * 3600), "Tags": [{"Key": "Name", "Value": "other"}]},
+]
+vols = [{"VolumeId": "vol-orphan", "State": "available", "Tags": [{"Key": "sila-s8", "Value": "true"}]},
+        {"VolumeId": "vol-attached", "State": "in-use", "Tags": [{"Key": "sila-s8", "Value": "true"}]},
+        {"VolumeId": "vol-foreign", "State": "available", "Tags": []}]
+t, v = R.decide(inst, vols, now)
+expect("reaper: terminates past-deadline, untagged/invalid > 4 h, and capped at 4 h; never foreign or young",
+       sorted(t), sorted(["i-past", "i-notag-old", "i-badtag-old", "i-tag-too-late"]))
+expect("reaper: deletes only unattached sila-s8 volumes", v, ["vol-orphan"])
 
 # delete: settled only after 5 consecutive "terminated" and no S-8 volume left.
 s = base(); s["states"] = ["running"] + ["terminated"] * 5
@@ -252,7 +332,8 @@ rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: never terminated -> fails visibly", (rc != 0, "manually" in out), (True, True))
 s = base(); s["states"] = ["running"] + ["terminated"] * 5; s["volumes"] = [{"VolumeId": "vol-1"}]
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
-expect("delete: an S-8 volume left -> fails visibly", (rc != 0, "vol-1" in out), (True, True))
+expect("delete: a leftover S-8 volume (DeleteOnTermination=false) is deleted, then billing stopped",
+       (rc, st.get("deleted_vols"), "billing stopped" in out), (0, ["vol-1"], True))
 s = base(); s["tags"] = [{"Key": "Name", "Value": "other"}]
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: refuses an instance without the sila-s8 tag", (rc != 0, st.get("terminated")), (True, None))

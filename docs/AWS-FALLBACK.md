@@ -42,15 +42,59 @@ the $100 credits; a run within the $10 cap leaves at least $90.
 
 ### Steps, each only with the owner's approval
 
-1. Free, no resource: request the quota increase.
-   `aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 64 --region eu-north-1 --profile sila-s8`
-2. Free, IAM role only: create `sila-s8-aws-deadline` from
-   `docs/aws/deadline-trust-policy.json` (account id filled in) and
-   `docs/aws/deadline-permissions-policy.json`. It can terminate only
-   instances tagged `sila-s8` in eu-north-1.
-3. Paid, about $5 (at most $9.93) from the credits:
+1. **Quota (approved 2026-12-04; refused by the API).**
+   `request-service-quota-increase` (`L-1216C47A` → 64) returned
+   `AccessDeniedException: Unable to perform this operation. Please contact
+   AWS Support`, although the IAM policy simulator shows the request allowed
+   by IAM and by the Organizations SCP. The account-level limit is 0 vCPUs
+   (the AWS default is 5). The Support API needs a premium support plan
+   (`SubscriptionRequiredException`), so the owner opens the case in the
+   console: Support Center → Create case → Service limit increase →
+   EC2 Instances, eu-north-1, "All Standard (A, C, D, H, I, M, R, T, Z)
+   instances" = **64** vCPUs. Basic support is free.
+2. **Deadline role (approved and created 2026-12-04, free).**
+   `sila-s8-aws-deadline` is trusted only by `scheduler.amazonaws.com`
+   (`aws:SourceAccount` = this account). It has one inline policy and no
+   managed policies. The IAM simulator allows `ec2:TerminateInstances` only
+   for instances tagged `sila-s8=true` in eu-north-1.
+3. **Durable cleanup (free; installed before any launch):**
+   `aws_provision.py install-reaper`. See below.
+4. **Paid, about $5 (at most $9.93) from the credits:**
    `aws_provision.py create --approved c7g.metal@eu-north-1@<USD> --max-hours <2-4> ...`,
-   then `check`, collect the evidence, `delete`.
+   then `check`, collect the evidence, and `delete`.
+
+## Durable cleanup (reaper)
+
+The provisioner alone cannot guarantee cleanup:
+- a lost `RunInstances` response leaves an instance it never learns about;
+- a direct launch skips its checks;
+- a volume launched with `DeleteOnTermination=false` outlives its instance.
+
+So before any launch, `install-reaper` creates three things:
+- the Lambda function `sila-s8-aws-reaper` (`autonomous/aws_reaper_lambda.py`,
+  role `sila-s8-aws-reaper`, policy `docs/aws/reaper-permissions-policy.json`);
+- a recurring EventBridge Scheduler schedule `sila-s8-reaper`, `rate(10 minutes)`;
+- an invoke permission on the schedule's role `sila-s8-aws-deadline`, for
+  this one function only.
+
+Every run, the reaper:
+- terminates each `sila-s8` instance past its `sila-s8-delete-after` tag, and
+  any `sila-s8` instance older than 4 hours, whatever its tag says;
+- deletes each unattached `sila-s8` volume.
+
+It touches nothing without the tag.
+
+`create` refuses unless the function exists and the schedule is enabled and
+targets it. `create` also uses a client token. If the `RunInstances` answer
+is lost, it looks up the tagged instance and terminates it. `delete` deletes
+leftover tagged volumes before it confirms the billing stop.
+
+At most one instance can run: the requested quota of 64 vCPUs admits exactly
+one c7g.metal (64 vCPUs).
+
+Cost: 4,320 runs a month, against a Lambda free tier of 1,000,000 requests
+and 400,000 GB-s, and an EventBridge Scheduler free tier of 14,000,000
+invocations. That is $0.
 
 ## Why c7g.metal qualifies (sources checked 2026-12-01)
 
