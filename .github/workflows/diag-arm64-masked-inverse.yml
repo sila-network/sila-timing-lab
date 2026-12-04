@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ahmed Ibrahim
+#
+# Diagnostic only (never S-8 evidence): investigates the own-crop t = -5.44 of
+# "masked inverse" seen in the 3,000 x 1 arm64-linux-dryrun trial of
+# 2026-12-04 (run 47322808831). Frozen SILA d126853, unchanged timing test and
+# criteria; GitHub-hosted Linux ARM64 VM (Neoverse-N2, no FEAT_DIT).
+#   A) 40 trials at the dry-run size (3,000 x 1): distribution and sign of
+#      the own-crop and pooled statistics.
+#   B) 1,000,000 x 10, the full official rule (verdict on all 10 runs).
+name: diag-arm64-masked-inverse
+on:
+  push:
+    branches: [diag/arm64-masked-inverse]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 340
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Go 1.25.14 linux-arm64 (checksum from run.sh) and SILA d126853
+        run: |
+          set -euo pipefail
+          sha=9bf234ea70ffec9347fdf6b22ce4add51717d3386a38a441e8c8743fceb5eaee
+          curl -fsSL -o "$RUNNER_TEMP/go.tgz" https://go.dev/dl/go1.25.14.linux-arm64.tar.gz
+          [ "$(sha256sum "$RUNNER_TEMP/go.tgz" | cut -d' ' -f1)" = "$sha" ]
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/go.tgz"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          src="$RUNNER_TEMP/sila"
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/sila-network/sila-core-primitives.git d12685360fc59afff0fa683d9429e0c9db889e14 && git -C "$src" checkout -q FETCH_HEAD
+          [ "$(git -C "$src" rev-parse HEAD)" = d12685360fc59afff0fa683d9429e0c9db889e14 ] && [ -z "$(git -C "$src" status --porcelain)" ]
+          { uname -a; lscpu | grep -E 'Model name|^CPU\(s\)'; echo "virt: $(systemd-detect-virt || true)"; echo "dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)"; } | tee "$RUNNER_TEMP/machine.txt"
+      - name: A) 40 trials at 3,000 x 1
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/sila"
+          for i in $(seq 1 40); do
+            SILA_TIMING_TEST=1 SILA_TIMING_PRODUCTION_ONLY=1 SILA_TIMING_REQUIRE_QUIET=1 SILA_TIMING_SAMPLES=3000 SILA_TIMING_REPS=1 \
+            SILA_TIMING_ONLY="masked inverse" taskset -c 2 go test -count=1 -run ConstantTimeStatistical -v ./secp256k1 2>&1 \
+              | grep -E "masked inverse +(\[production\]|verdict)" | sed "s/^/trial $i: /"
+          done | tee "$RUNNER_TEMP/trials.txt"
+      - name: B) 1,000,000 x 10 (full rule)
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/sila"
+          SILA_TIMING_TEST=1 SILA_TIMING_PRODUCTION_ONLY=1 SILA_TIMING_REQUIRE_QUIET=1 SILA_TIMING_SAMPLES=1000000 SILA_TIMING_REPS=10 \
+          SILA_TIMING_ONLY="masked inverse" taskset -c 2 go test -count=1 -timeout 5h -run ConstantTimeStatistical -v ./secp256k1 2>&1 | tee "$RUNNER_TEMP/full.txt"
+          echo "exit status: ${PIPESTATUS[0]}" | tee -a "$RUNNER_TEMP/full.txt"
+      - name: Summary
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/trials.txt" <<'PY'
+          import re, sys
+          own, pooled, verdicts = [], [], {}
+          for l in open(sys.argv[1]):
+              m = re.search(r"pooled t \[([-0-9.]+)\]; control t \[([-0-9.]+)\]; own-crop t \[([-0-9.]+)\]; own-crop ctl \[([-0-9.]+)\]", l)
+              if m:
+                  pooled.append(float(m.group(1))); own.append(float(m.group(3)))
+              v = re.search(r"verdict: (\w+)", l)
+              if v:
+                  verdicts[v.group(1)] = verdicts.get(v.group(1), 0) + 1
+          print(f"trials: {len(own)}; verdicts: {verdicts}")
+          print(f"own-crop |t|>4.5: {sum(abs(x) > 4.5 for x in own)} (positive {sum(x > 4.5 for x in own)}, negative {sum(x < -4.5 for x in own)}); max |own| {max(map(abs, own)):.2f}")
+          print(f"pooled |t|>4.5: {sum(abs(x) > 4.5 for x in pooled)}; max |pooled| {max(map(abs, pooled)):.2f}; mean own {sum(own)/len(own):+.2f}, mean pooled {sum(pooled)/len(pooled):+.2f}")
+          PY
+          grep -E "masked inverse +(\[production\]|verdict|note)|exit status" "$RUNNER_TEMP/full.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag-arm64-masked-inverse
+          path: |
+            ${{ runner.temp }}/machine.txt
+            ${{ runner.temp }}/trials.txt
+            ${{ runner.temp }}/full.txt
