@@ -37,19 +37,20 @@ jobs:
           { uname -a; lscpu | grep -E 'Model name|^CPU\(s\)'; echo "virt: $(systemd-detect-virt || true)"; echo "dit flag: $(grep -qw dit /proc/cpuinfo && echo yes || echo no)"; } | tee "$RUNNER_TEMP/machine.txt"
       - name: A) 40 trials at 3,000 x 1
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           cd "$RUNNER_TEMP/sila"
           for i in $(seq 1 40); do
             SILA_TIMING_TEST=1 SILA_TIMING_PRODUCTION_ONLY=1 SILA_TIMING_REQUIRE_QUIET=1 SILA_TIMING_SAMPLES=3000 SILA_TIMING_REPS=1 \
             SILA_TIMING_ONLY="masked inverse" taskset -c 2 go test -count=1 -run ConstantTimeStatistical -v ./secp256k1 2>&1 \
-              | grep -E "masked inverse +(\[production\]|verdict)" | sed "s/^/trial $i: /"
+              | grep -E "masked inverse +(\[production\]|verdict)" | sed "s/^/trial $i: /" || true   # a FAIL verdict must not end the loop
           done | tee "$RUNNER_TEMP/trials.txt"
       - name: B) 1,000,000 x 10 (full rule)
+        if: always()
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           cd "$RUNNER_TEMP/sila"
           SILA_TIMING_TEST=1 SILA_TIMING_PRODUCTION_ONLY=1 SILA_TIMING_REQUIRE_QUIET=1 SILA_TIMING_SAMPLES=1000000 SILA_TIMING_REPS=10 \
-          SILA_TIMING_ONLY="masked inverse" taskset -c 2 go test -count=1 -timeout 5h -run ConstantTimeStatistical -v ./secp256k1 2>&1 | tee "$RUNNER_TEMP/full.txt"
+          SILA_TIMING_ONLY="masked inverse" taskset -c 2 go test -count=1 -timeout 4h -run ConstantTimeStatistical -v ./secp256k1 2>&1 | tee "$RUNNER_TEMP/full.txt"
           echo "exit status: ${PIPESTATUS[0]}" | tee -a "$RUNNER_TEMP/full.txt"
       - name: Summary
         if: always()
@@ -65,6 +66,8 @@ jobs:
               if v:
                   verdicts[v.group(1)] = verdicts.get(v.group(1), 0) + 1
           print(f"trials: {len(own)}; verdicts: {verdicts}")
+          ctl = [float(m.group(1)) for m in (re.search(r"own-crop ctl \[([-0-9.]+)\]", l) for l in open(sys.argv[1])) if m]
+          print(f"own-crop CONTROL (random vs random) |t|>4.5: {sum(abs(x) > 4.5 for x in ctl)} of {len(ctl)} (signs {[round(x, 2) for x in ctl if abs(x) > 4.5]})")
           print(f"own-crop |t|>4.5: {sum(abs(x) > 4.5 for x in own)} (positive {sum(x > 4.5 for x in own)}, negative {sum(x < -4.5 for x in own)}); max |own| {max(map(abs, own)):.2f}")
           print(f"pooled |t|>4.5: {sum(abs(x) > 4.5 for x in pooled)}; max |pooled| {max(map(abs, pooled)):.2f}; mean own {sum(own)/len(own):+.2f}, mean pooled {sum(pooled)/len(pooled):+.2f}")
           PY
