@@ -161,11 +161,27 @@ def image():
     return ami
 
 
-def unprotect_and_terminate(ids):
-    """Clears termination protection (a direct launch may set it), then terminates."""
+def unprotect_and_terminate(ids, known=None):
+    """Clears termination protection (a direct launch may set it), then terminates.
+    Instances already shutting down or terminated are left alone: EC2 changes the
+    attribute only while an instance is running or stopped, and they need nothing."""
+    todo = []
     for i in ids:
-        aws("ec2", "modify-instance-attribute", "--instance-id", i, "--no-disable-api-termination")
-    aws("ec2", "terminate-instances", "--instance-ids", *ids)
+        if known and i in known:
+            state = known[i]
+        else:
+            x = describe(i)
+            state = x["State"]["Name"] if x else "gone"
+        if state in ("shutting-down", "terminated", "gone"):
+            print(f"{i}: already {state}")
+            continue
+        try:
+            aws("ec2", "modify-instance-attribute", "--instance-id", i, "--no-disable-api-termination")
+        except SystemExit as e:  # e.g. pending; termination below shows whether protection remains
+            print(f"{i}: termination protection not changed ({e})")
+        todo.append(i)
+    if todo:
+        aws("ec2", "terminate-instances", "--instance-ids", *todo)
 
 
 def s8_instances():
@@ -410,7 +426,7 @@ def delete(iid, confirmations=5, polls=90, interval=None):
     i = describe(iid)
     if not i or {"Key": "sila-s8", "Value": "true"} not in i.get("Tags", []):
         raise SystemExit(f"{iid} is not an S-8 instance; not touching it")
-    unprotect_and_terminate([iid])
+    unprotect_and_terminate([iid], known={iid: i["State"]["Name"]})
     streak = 0
     for _ in range(polls):
         i = describe(iid)

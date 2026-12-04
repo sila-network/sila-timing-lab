@@ -119,6 +119,8 @@ if (svc, op) == ("scheduler", "get-schedule"):
     out(sc)
 if (svc, op) == ("ec2", "modify-instance-attribute"):
     assert "--no-disable-api-termination" in args
+    if st.get("state") in ("terminated", "shutting-down"):
+        err("IncorrectInstanceState: the instance is not running or stopped")
     st["protected"] = False; st.setdefault("unprotected", []).append(arg("--instance-id")); json.dump(st, open(st_path, "w")); out({})
 if (svc, op) == ("ec2", "terminate-instances"):
     if st.get("protected"):  # EC2: termination protection must be cleared first
@@ -366,6 +368,11 @@ expect("delete: termination protection (set by a direct launch) is cleared, then
        (rc, st.get("unprotected"), st.get("terminated")), (0, ["i-0123456789abcdef0"], "i-0123456789abcdef0"))
 rc, out, calls, st = run({**base(), "run_lost": True, "protected": True}, *C, *OK)
 expect("lost launch answer + protection: cleared and terminated", (rc != 0, st.get("terminated")), (True, "i-0lost000000000000"))
+s = base(); s["state"] = "terminated"; s["states"] = ["terminated"] * 7; s["volumes"] = [{"VolumeId": "vol-9"}]
+rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
+expect("delete of an already-terminated instance (deadline/reaper did it): no attribute change, confirmed, volume cleaned",
+       (rc, any(c[:2] == ["ec2", "modify-instance-attribute"] for c in calls), st.get("deleted_vols"), "billing stopped" in out),
+       (0, False, ["vol-9"], True))
 s = base(); s["tags"] = [{"Key": "Name", "Value": "other"}]
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: refuses an instance without the sila-s8 tag", (rc != 0, st.get("terminated")), (True, None))

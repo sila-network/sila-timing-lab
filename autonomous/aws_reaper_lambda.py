@@ -58,8 +58,13 @@ def handler(event, context):
     term, dele = decide(inst, vols, dt.datetime.now(dt.timezone.utc).timestamp())
     for i in term:
         # A launch with DisableApiTermination=true cannot be terminated until
-        # the protection is cleared (EC2 documentation); clear it first.
-        ec2.modify_instance_attribute(InstanceId=i, DisableApiTermination={"Value": False})
+        # the protection is cleared (EC2 documentation); clear it first. EC2
+        # changes it only for running or stopped instances: a failure here must
+        # not stop the run (termination then reports any remaining protection).
+        try:
+            ec2.modify_instance_attribute(InstanceId=i, DisableApiTermination={"Value": False})
+        except Exception as e:
+            print({"instance": i, "protection_not_changed": type(e).__name__})
     if term:
         ec2.terminate_instances(InstanceIds=term)
     for v in dele:
