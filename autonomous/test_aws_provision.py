@@ -117,7 +117,12 @@ if (svc, op) == ("scheduler", "get-schedule"):
     if st.get("sched_mismatch"):
         sc["Target"] = dict(sc["Target"], Input=json.dumps({"InstanceIds": ["i-other"]}))
     out(sc)
+if (svc, op) == ("ec2", "modify-instance-attribute"):
+    assert "--no-disable-api-termination" in args
+    st["protected"] = False; st.setdefault("unprotected", []).append(arg("--instance-id")); json.dump(st, open(st_path, "w")); out({})
 if (svc, op) == ("ec2", "terminate-instances"):
+    if st.get("protected"):  # EC2: termination protection must be cleared first
+        err("OperationNotPermitted: The instance may not be terminated. Modify its 'disableApiTermination' instance attribute")
     st["terminated"] = arg("--instance-ids"); json.dump(st, open(st_path, "w"))
     out({"TerminatingInstances": []})
 if (svc, op) == ("ec2", "describe-volumes"):
@@ -319,6 +324,27 @@ expect("reaper: terminates past-deadline, untagged/invalid > 4 h, and capped at 
        sorted(t), sorted(["i-past", "i-notag-old", "i-badtag-old", "i-tag-too-late"]))
 expect("reaper: deletes only unattached sila-s8 volumes", v, ["vol-orphan"])
 
+# The Lambda handler itself, with a fake boto3: protection cleared before termination.
+import types
+calls_ec2 = []
+class FakeEC2:
+    def get_paginator(self, name):
+        class P:
+            def paginate(self_, **kw):
+                if name == "describe_instances":  # deadline already passed in real time
+                    past = {**inst[0], "LaunchTime": L(time.time() - 3600), "Tags": [{"Key": "sila-s8", "Value": "true"},
+                            {"Key": "sila-s8-delete-after", "Value": str(int(time.time()) - 60)}]}
+                    return [{"Reservations": [{"Instances": [past]}]}]
+                return [{"Volumes": [vols[0]]}]
+        return P()
+    def modify_instance_attribute(self, **kw): calls_ec2.append(("modify", kw["InstanceId"], kw["DisableApiTermination"]["Value"]))
+    def terminate_instances(self, **kw): calls_ec2.append(("terminate", kw["InstanceIds"]))
+    def delete_volume(self, **kw): calls_ec2.append(("delete_volume", kw["VolumeId"]))
+sys.modules["boto3"] = types.SimpleNamespace(client=lambda name: FakeEC2())
+res = R.handler({}, None)
+expect("reaper handler: clears protection, then terminates; deletes the orphan volume",
+       calls_ec2, [("modify", "i-past", False), ("terminate", ["i-past"]), ("delete_volume", "vol-orphan")])
+
 # delete: settled only after 5 consecutive "terminated" and no S-8 volume left.
 s = base(); s["states"] = ["running"] + ["terminated"] * 5
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
@@ -334,6 +360,12 @@ s = base(); s["states"] = ["running"] + ["terminated"] * 5; s["volumes"] = [{"Vo
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: a leftover S-8 volume (DeleteOnTermination=false) is deleted, then billing stopped",
        (rc, st.get("deleted_vols"), "billing stopped" in out), (0, ["vol-1"], True))
+s = base(); s["states"] = ["running"] + ["terminated"] * 5; s["protected"] = True
+rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
+expect("delete: termination protection (set by a direct launch) is cleared, then the instance terminates",
+       (rc, st.get("unprotected"), st.get("terminated")), (0, ["i-0123456789abcdef0"], "i-0123456789abcdef0"))
+rc, out, calls, st = run({**base(), "run_lost": True, "protected": True}, *C, *OK)
+expect("lost launch answer + protection: cleared and terminated", (rc != 0, st.get("terminated")), (True, "i-0lost000000000000"))
 s = base(); s["tags"] = [{"Key": "Name", "Value": "other"}]
 rc, out, calls, st = run(s, "delete", "i-0123456789abcdef0")
 expect("delete: refuses an instance without the sila-s8 tag", (rc != 0, st.get("terminated")), (True, None))

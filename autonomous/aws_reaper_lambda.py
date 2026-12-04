@@ -56,6 +56,10 @@ def handler(event, context):
                 Filters=[{"Name": "tag:sila-s8", "Values": ["true"]}, {"Name": "status", "Values": ["available"]}])
             for v in p["Volumes"]]
     term, dele = decide(inst, vols, dt.datetime.now(dt.timezone.utc).timestamp())
+    for i in term:
+        # A launch with DisableApiTermination=true cannot be terminated until
+        # the protection is cleared (EC2 documentation); clear it first.
+        ec2.modify_instance_attribute(InstanceId=i, DisableApiTermination={"Value": False})
     if term:
         ec2.terminate_instances(InstanceIds=term)
     for v in dele:

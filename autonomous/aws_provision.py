@@ -161,6 +161,13 @@ def image():
     return ami
 
 
+def unprotect_and_terminate(ids):
+    """Clears termination protection (a direct launch may set it), then terminates."""
+    for i in ids:
+        aws("ec2", "modify-instance-attribute", "--instance-id", i, "--no-disable-api-termination")
+    aws("ec2", "terminate-instances", "--instance-ids", *ids)
+
+
 def s8_instances():
     d = aws("ec2", "describe-instances", "--filters", "Name=tag:sila-s8,Values=true",
             f"Name=instance-state-name,Values={','.join(LIVE)}")
@@ -261,7 +268,7 @@ def create(a):
         # find it by its tag and terminate it (the reaper is the backstop).
         live = s8_instances()
         if live:
-            aws("ec2", "terminate-instances", "--instance-ids", *[x["InstanceId"] for x in live])
+            unprotect_and_terminate([x["InstanceId"] for x in live])
         raise SystemExit(f"run-instances failed ({e}); S-8 instances found and terminated: {[x['InstanceId'] for x in live]}")
     i = d["Instances"][0]
     iid = i["InstanceId"]
@@ -271,7 +278,7 @@ def create(a):
     except SystemExit as e:
         # Without the external deadline the cost bound does not hold: stop now.
         print(f"ALERT: external deadline not set ({e}); terminating {iid} now")
-        aws("ec2", "terminate-instances", "--instance-ids", iid)
+        unprotect_and_terminate([iid])
         raise SystemExit(f"{iid} terminated: the external deadline could not be set")
     print(f"termination deadline (EventBridge Scheduler and guest power-off): {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}")
     print(f"NEXT: aws_provision.py check {i['InstanceId']}; after collecting the evidence: aws_provision.py delete {i['InstanceId']}")
@@ -403,7 +410,7 @@ def delete(iid, confirmations=5, polls=90, interval=None):
     i = describe(iid)
     if not i or {"Key": "sila-s8", "Value": "true"} not in i.get("Tags", []):
         raise SystemExit(f"{iid} is not an S-8 instance; not touching it")
-    aws("ec2", "terminate-instances", "--instance-ids", iid)
+    unprotect_and_terminate([iid])
     streak = 0
     for _ in range(polls):
         i = describe(iid)

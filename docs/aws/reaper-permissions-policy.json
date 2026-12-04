@@ -41,6 +41,17 @@
         "logs:PutLogEvents"
       ],
       "Resource": "arn:aws:logs:eu-north-1:*:log-group:/aws/lambda/sila-s8-aws-reaper*"
+    },
+    {
+      "Sid": "ClearProtectionOnlyOnS8Instances",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyInstanceAttribute",
+      "Resource": "arn:aws:ec2:eu-north-1:*:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/sila-s8": "true"
+        }
+      }
     }
   ]
 }

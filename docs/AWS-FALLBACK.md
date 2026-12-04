@@ -107,7 +107,7 @@ invocations. That is $0.
 | Quota | EC2 docs: the default "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances" quota is **5 vCPUs**. c7g.metal needs **64**, so an increase of quota `L-1216C47A` must be requested first (free; AWS decides, which can take hours or days). |
 | Free credits | AWS Free Tier FAQ: new accounts get up to **$200** in credits ($100 at sign-up, up to $100 more). The Free plan "is limited from accessing a subset of AWS services and offerings that would immediately consume the entire Free Tier credit amount". After an upgrade to the Paid plan, the remaining credits "automatically apply to future AWS bills" for 12 months. A new account on the Paid plan could therefore pay for the measurement from these credits. Whether the Free plan allows c7g.metal itself is not stated: plan on the Paid plan. Existing or earlier AWS customers get no credits. |
 
-## Cost (us-east-1, before tax, billed per second)
+## Cost in us-east-1 (first estimate; the project uses eu-north-1, see above: $2.4828/h), before tax, billed per second
 
 | Item | Rate | 2 h (expected) | 3 h (default cap) | 4 h (maximum) |
 |---|---|---|---|---|
@@ -168,14 +168,14 @@ Recommended once (free): an AWS Budgets alert at $10.
 1. Create an AWS account and choose the Paid plan, so that c7g.metal is
    available and any credits apply.
 2. Request quota `L-1216C47A` (EC2, Running On-Demand Standard instances)
-   = 64 in us-east-1.
+   = 64 in eu-north-1.
 3. IAM → Identity providers → add `token.actions.githubusercontent.com`
    (audience `sts.amazonaws.com`).
 4. IAM role `sila-s8-aws`:
    - trust policy: [`docs/aws/trust-policy.json`](aws/trust-policy.json)
      (only this repository's environment `sila-s8-aws`);
    - permissions: [`docs/aws/permissions-policy.json`](aws/permissions-policy.json).
-     It allows c7g.metal only, in us-east-1 only (`aws:RequestedRegion` on
+     It allows c7g.metal only, in eu-north-1 only (`aws:RequestedRegion` on
      every mutating action), tagged `sila-s8`, Canonical images only, a
      root volume of at most 20 GB gp3, encrypted, at baseline IOPS and
      throughput, and termination of `sila-s8` instances only. No IAM
@@ -183,20 +183,20 @@ Recommended once (free): an AWS Budgets alert at $10.
 5. IAM role `sila-s8-aws-deadline` (used only by EventBridge Scheduler):
    - trust policy: [`docs/aws/deadline-trust-policy.json`](aws/deadline-trust-policy.json);
    - permissions: [`docs/aws/deadline-permissions-policy.json`](aws/deadline-permissions-policy.json)
-     (terminate instances tagged `sila-s8` in us-east-1, nothing else).
+     (terminate instances tagged `sila-s8` in eu-north-1, and invoke the reaper; nothing else).
    The provisioning role may pass only this role, and only to
    `scheduler.amazonaws.com`.
 6. GitHub → this repository → Settings → Environments: create `sila-s8-aws`
    with the owner as **required reviewer**, so every run waits for approval.
 7. Repository variables (not secrets): `SILA_AWS_ROLE_ARN` (provisioning
    role), `SILA_AWS_SCHEDULER_ROLE_ARN` (deadline role); `SILA_AWS_REGION`
-   stays `us-east-1`.
+   stays `eu-north-1` (the project's region; prices and policies are verified for it).
 
 ## Procedure (after approval)
 
 1. `s8-aws` workflow, action `quote`: reads type, price, offering and quota.
    Creates nothing.
-2. With the owner's approval of `c7g.metal@us-east-1@<USD>`, run action
+2. With the owner's approval of `c7g.metal@eu-north-1@<USD>`, run action
    `create`. Inputs: lab SHA, collector public key, owner SSH public key,
    `max_hours` (2–4).
 3. Action `check`, then collect the evidence as for Vultr:

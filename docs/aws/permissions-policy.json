@@ -192,6 +192,18 @@
       "Effect": "Allow",
       "Action": "lambda:GetFunction",
       "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"
+    },
+    {
+      "Sid": "ClearProtectionOnlyOnS8Instances",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyInstanceAttribute",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/sila-s8": "true",
+          "aws:RequestedRegion": "eu-north-1"
+        }
+      }
     }
   ]
 }
