@@ -156,7 +156,7 @@ jobs:
           python3 -m py_compile autonomous/reaper.py
           python3 -I autonomous/test_reaper.py
           grep -q 'cron: "7-59/10 \* \* \* \*"' .github/workflows/s8-reaper.yml
-          grep -q 'SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}' .github/workflows/s8-reaper.yml
+          grep -qE 'SCW_PROJECT_ID: \$\{\{ vars\.SCW_PROJECT_ID \}\}' .github/workflows/s8-reaper.yml  # escaped: see the AWS step
           grep -q -- '--max-age-min 300' .github/workflows/s8-reaper.yml
           echo "reaper ok"
           python3 -m py_compile autonomous/vultr_reaper.py autonomous/vultr_provision.py
@@ -186,6 +186,77 @@ jobs:
           if bash scripts/check_evidence.sh "$t/state/out" amd64-baremetal full d12685360fc59afff0fa683d9429e0c9db889e14 >/dev/null 2>&1; then echo "::error::evidence accepted"; exit 1; fi
           echo "VM rejected, evidence not accepted"
 
+      - name: AWS fallback (c7g.metal) - provisioning, workflow guards, IAM policies, deadline cloud-init
+        run: |
+          python3 -m py_compile autonomous/aws_provision.py autonomous/aws_reaper_lambda.py
+          python3 -I autonomous/test_aws_provision.py
+          w=.github/workflows/s8-aws.yml
+          grep -q "github.ref == 'refs/heads/main'" $w
+          grep -q 'environment: sila-s8-aws' $w
+          grep -q 'id-token: write' $w
+          # Escaped: a literal Actions expression here would be evaluated by GitHub before the shell runs.
+          grep -qE 'SILA_AWS_SCHEDULER_ROLE_ARN: \$\{\{ vars\.SILA_AWS_SCHEDULER_ROLE_ARN \}\}' $w
+          if grep -nE '^\s+(push|pull_request|pull_request_target|schedule|workflow_run):' $w; then echo "::error::automatic trigger"; exit 1; fi
+          if grep -n 'secrets\.' $w; then echo "::error::the AWS workflow must not use stored secrets"; exit 1; fi
+          python3 - <<'PY'
+          import json
+          t = json.load(open("docs/aws/trust-policy.json"))["Statement"]
+          assert len(t) == 1 and t[0]["Action"] == "sts:AssumeRoleWithWebIdentity"
+          c = t[0]["Condition"]["StringEquals"]
+          assert c["token.actions.githubusercontent.com:sub"] == "repo:sila-network/sila-timing-lab:environment:sila-s8-aws"
+          assert c["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+          p = json.load(open("docs/aws/permissions-policy.json"))["Statement"]
+          acts = [a for s in p for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
+          assert all(s["Effect"] == "Allow" for s in p)
+          assert not any(a == "*" or a.endswith(":*") or a.startswith("ec2:AllocateAddress")
+                         or (a.startswith("ec2:Modify") and a != "ec2:ModifyInstanceAttribute") for a in acts), acts
+          mod = [s for s in p if s["Action"] == "ec2:ModifyInstanceAttribute"]   # only to clear termination protection before terminating
+          assert len(mod) == 1 and mod[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}, mod
+          iam = [s for s in p if any(a.startswith("iam:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
+          assert len(iam) == 1 and iam[0]["Action"] == "iam:PassRole" and iam[0]["Resource"] == "arn:aws:iam::*:role/sila-s8-aws-deadline"
+          assert iam[0]["Condition"] == {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}
+          lam = [s for s in p if any(a.startswith("lambda:") for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))]
+          assert lam == [{"Sid": "VerifyTheReaperReadOnly", "Effect": "Allow", "Action": "lambda:GetFunction",
+                          "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"}], lam   # read-only: create() verifies the reaper
+          assert "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*" == [s for s in p if "scheduler:GetSchedule" in s["Action"]][0]["Resource"]  # covers sila-s8-reaper
+          sch = [s for s in p if "scheduler:CreateSchedule" in s["Action"]][0]
+          assert sch["Resource"] == "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*"
+          dt = json.load(open("docs/aws/deadline-trust-policy.json"))["Statement"]
+          assert len(dt) == 1 and dt[0]["Principal"] == {"Service": "scheduler.amazonaws.com"}
+          dp = json.load(open("docs/aws/deadline-permissions-policy.json"))["Statement"]
+          assert len(dp) == 2 and dp[0]["Action"] == "ec2:TerminateInstances" and dp[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
+          assert dp[1] == {"Sid": "InvokeOnlyTheReaper", "Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"}
+          rp = json.load(open("docs/aws/reaper-permissions-policy.json"))["Statement"]
+          racts = sorted(a for s in rp for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))
+          assert racts == sorted(["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:TerminateInstances", "ec2:DeleteVolume", "ec2:ModifyInstanceAttribute",
+                                  "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]), racts
+          for s in rp:
+              if s["Action"] in ("ec2:TerminateInstances", "ec2:DeleteVolume", "ec2:ModifyInstanceAttribute"):
+                  assert s["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"} and ":eu-north-1:" in s["Resource"], s
+          run_inst = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:instance/*"]
+          assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
+          term = [s for s in p if s["Action"] == "ec2:TerminateInstances"]
+          assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
+          img = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*::image/*"]
+          assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "eu-north-1"}
+          mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances", "ec2:DeleteVolume", "ec2:ModifyInstanceAttribute"}
+          for s in p:
+              if isinstance(s["Action"], str) and s["Action"] in mut:
+                  assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "eu-north-1", s["Sid"]
+          vol = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:volume/*"][0]["Condition"]
+          assert vol["StringEquals"]["ec2:VolumeType"] == "gp3" and vol["NumericLessThanEquals"] == {"ec2:VolumeSize": "20"}
+          assert vol["Bool"] == {"ec2:Encrypted": "true"}
+          assert vol["NumericLessThanEqualsIfExists"] == {"ec2:VolumeIops": "3000", "ec2:VolumeThroughput": "125"}
+          print("IAM policies ok")
+          PY
+          key=$(python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/awsowner" -C selftest
+          python3 -c "import sys,time;sys.path.insert(0,'autonomous');import build_cloud_init as b;print(b.build(sys.argv[1],sys.argv[2],open(sys.argv[3]).read(),arch='arm64',poweroff_at=int(time.time())+3*3600,fetch=True),end='')" \
+            "$key" "$(git rev-parse HEAD)" "$RUNNER_TEMP/awsowner.pub" > "$RUNNER_TEMP/ci-aws.yaml"
+          cloud-init schema --config-file "$RUNNER_TEMP/ci-aws.yaml"
+          [ "$(wc -c < "$RUNNER_TEMP/ci-aws.yaml")" -le 16384 ] || { echo "::error::AWS user data above 16 KB"; exit 1; }
+          systemd-analyze calendar "$(sed -nE 's/^ +OnCalendar=(.*)$/\1/p' "$RUNNER_TEMP/ci-aws.yaml")"
+          echo "AWS fallback ok"
   arm64-mac-dryrun:
     # End-to-end dry run of the arm64-mac path on a GitHub-hosted macOS
     # runner. It is a virtual machine, so it NEVER counts for S-8; the job

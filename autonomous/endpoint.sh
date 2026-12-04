@@ -14,7 +14,15 @@
 # self-test passes another path and SILA_S8_IP).
 set -euo pipefail
 conf=${1:-/etc/caddy/Caddyfile}
-ip=${SILA_S8_IP:-$(ip -4 -o route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')}
+# On AWS EC2 the public IPv4 is NAT-ed and not on any interface: ask the
+# instance metadata service (IMDSv2) first; elsewhere use the source address.
+imds_ip() {
+	local t a
+	t=$(curl -sf -m 2 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) || return 1
+	a=$(curl -sf -m 2 -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/public-ipv4) || return 1
+	[[ $a =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && echo "$a"
+}
+ip=${SILA_S8_IP:-$(imds_ip || ip -4 -o route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')}
 [ -n "$ip" ] || { echo "no public IPv4" >&2; exit 1; }
 host="${ip//./-}.sslip.io"
 cat >"$conf" <<CADDY

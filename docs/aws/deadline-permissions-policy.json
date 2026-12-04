@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TerminateOnlyS8Instances",
+      "Effect": "Allow",
+      "Action": "ec2:TerminateInstances",
+      "Resource": "arn:aws:ec2:eu-north-1:*:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/sila-s8": "true"
+        }
+      }
+    },
+    {
+      "Sid": "InvokeOnlyTheReaper",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:eu-north-1:*:function:sila-s8-aws-reaper"
+    }
+  ]
+}

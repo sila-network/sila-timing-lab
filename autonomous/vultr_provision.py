@@ -212,6 +212,15 @@ def show(sid):
                                             "main_ip", "os", "cpu_count", "date_created")}))
 
 
+def health(ip):
+    """The server's unauthenticated /health line (phase only), or None."""
+    try:
+        with urllib.request.urlopen(HEALTH_URL.format(ip=ip), timeout=15) as r:
+            return r.read(300).decode("utf-8", "replace").strip()
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+
 def signed_status(ip, keyfile):
     """True if /status answers to a request signed with the collector key."""
     import collect  # needs python3-cryptography; only for --collector-key
@@ -236,13 +245,7 @@ def check(sid, minutes, interval=30, collector_key=None):
             return 4
         s = d.get("bare_metal", {}) if code < 300 else {}
         ip = s.get("main_ip", "")
-        phase = None
-        if ip and ip != "0.0.0.0":
-            try:
-                with urllib.request.urlopen(HEALTH_URL.format(ip=ip), timeout=15) as r:
-                    phase = r.read(300).decode("utf-8", "replace").strip()
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-                phase = None
+        phase = health(ip) if ip and ip != "0.0.0.0" else None
         line = f"vultr status={s.get('status')} power={s.get('power_status')} ip={ip or '-'} health={phase or 'no answer'}"
         if line != last:
             print(time.strftime("%H:%M:%SZ", time.gmtime()), line, flush=True)
