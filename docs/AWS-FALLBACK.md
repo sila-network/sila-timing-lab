@@ -1,12 +1,56 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 Ahmed Ibrahim -->
-# AWS fallback for the S-8 arm64 measurement (c7g.metal)
+# AWS fallback for the S-8 arm64 measurement (c7g.metal, eu-north-1)
 
 Vultr stays the first choice, because the account already has credit (tickets
 KZC-39ZBR and TLV-93NKD). This path is prepared for use only if Vultr cannot
 provide ARM64 bare metal with FEAT_DIT. **Nothing here has been created or
 paid for.** No AWS account exists yet, and every step that creates something
 or costs money needs the owner's explicit approval.
+
+## The owner's AWS project (verified 2026-12-04, read-only)
+
+Checked with the AWS CLI after `aws login --remote --profile sila-s8` (new
+AWS experience, project region **eu-north-1**). Nothing was created.
+
+| Check | Result |
+|---|---|
+| Account plan (`freetier get-account-plan-state`) | **FREE**, ACTIVE, **$100.00** credits remaining |
+| `c7g.metal` (`describe-instance-types`) | BareMetal true, arm64, 64 vCPUs, 128 GiB, 2.6 GHz |
+| `c8g.metal-24xl` / `-48xl` | BareMetal true, arm64, 96 / 192 vCPUs |
+| Offering | all three: eu-north-1a, eu-north-1b, eu-north-1c |
+| Price (Price List API, `regionCode=eu-north-1`) | c7g.metal **$2.4755/h**; c8g.metal-24xl $4.0848/h; gp3 $0.0836/GB-month; public IPv4 $0.005/h |
+| `run-instances --dry-run` (c7g.metal, c8g.metal-24xl, Canonical Ubuntu 24.04 arm64 `ami-0ba609f195ec2b078`) | "Request would have succeeded" |
+| vCPU quota `L-1216C47A` | **0**: an increase to 64 must be requested (free; AWS decides) |
+| Default VPC; existing S-8 instance; deadline role | yes; none; not created |
+| `aws_provision.py quote` against the account | runs; total $2.4828/h, 2 h $4.97, 3 h $7.45, 4 h $9.93 |
+
+Free plan service control policy (AWS docs, "Service control policies for the
+Free Tier for projects"):
+- It allows `ec2:*` except Fleet, dedicated hosts, Spot, capacity
+  reservations or blocks, and instance-store roots. There is no
+  instance-type restriction, and this path uses none of those.
+- It allows `scheduler:*` and `iam:CreateRole`/`PassRole`.
+- It **denies `iam:*Provider*`**, so no OIDC identity provider can be
+  created and `s8-aws.yml` (GitHub OIDC) cannot be used on the Free plan.
+
+On the Free plan the tool therefore runs from the operator's session with the
+owner's short-lived `aws login` credentials: `SILA_AWS_PROFILE=sila-s8
+SILA_AWS_REGION=eu-north-1 aws_provision.py ...`. Those credentials last 12 h
+and renew for 90 days. Credits: on the Free plan, usage is charged against
+the $100 credits; a run within the $10 cap leaves at least $90.
+
+### Steps, each only with the owner's approval
+
+1. Free, no resource: request the quota increase.
+   `aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 64 --region eu-north-1 --profile sila-s8`
+2. Free, IAM role only: create `sila-s8-aws-deadline` from
+   `docs/aws/deadline-trust-policy.json` (account id filled in) and
+   `docs/aws/deadline-permissions-policy.json`. It can terminate only
+   instances tagged `sila-s8` in eu-north-1.
+3. Paid, about $5 (at most $9.93) from the credits:
+   `aws_provision.py create --approved c7g.metal@eu-north-1@<USD> --max-hours <2-4> ...`,
+   then `check`, collect the evidence, `delete`.
 
 ## Why c7g.metal qualifies (sources checked 2026-12-01)
 

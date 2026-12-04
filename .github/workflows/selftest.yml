@@ -212,21 +212,21 @@ jobs:
           assert len(iam) == 1 and iam[0]["Action"] == "iam:PassRole" and iam[0]["Resource"] == "arn:aws:iam::*:role/sila-s8-aws-deadline"
           assert iam[0]["Condition"] == {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}
           sch = [s for s in p if "scheduler:CreateSchedule" in s["Action"]][0]
-          assert sch["Resource"] == "arn:aws:scheduler:us-east-1:*:schedule/default/sila-s8-*"
+          assert sch["Resource"] == "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*"
           dt = json.load(open("docs/aws/deadline-trust-policy.json"))["Statement"]
           assert len(dt) == 1 and dt[0]["Principal"] == {"Service": "scheduler.amazonaws.com"}
           dp = json.load(open("docs/aws/deadline-permissions-policy.json"))["Statement"]
           assert len(dp) == 1 and dp[0]["Action"] == "ec2:TerminateInstances" and dp[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true"}
           run_inst = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:instance/*"]
-          assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "us-east-1"}
+          assert len(run_inst) == 1 and run_inst[0]["Condition"]["StringEquals"] == {"ec2:InstanceType": "c7g.metal", "aws:RequestTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
           term = [s for s in p if s["Action"] == "ec2:TerminateInstances"]
-          assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "us-east-1"}
+          assert len(term) == 1 and term[0]["Condition"]["StringEquals"] == {"ec2:ResourceTag/sila-s8": "true", "aws:RequestedRegion": "eu-north-1"}
           img = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*::image/*"]
-          assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "us-east-1"}
+          assert img[0]["Condition"]["StringEquals"] == {"ec2:Owner": "099720109477", "aws:RequestedRegion": "eu-north-1"}
           mut = {"ec2:RunInstances", "ec2:CreateTags", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:TerminateInstances"}
           for s in p:
               if isinstance(s["Action"], str) and s["Action"] in mut:
-                  assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "us-east-1", s["Sid"]
+                  assert s["Condition"]["StringEquals"]["aws:RequestedRegion"] == "eu-north-1", s["Sid"]
           vol = [s for s in p if s["Action"] == "ec2:RunInstances" and s["Resource"] == "arn:aws:ec2:*:*:volume/*"][0]["Condition"]
           assert vol["StringEquals"]["ec2:VolumeType"] == "gp3" and vol["NumericLessThanEquals"] == {"ec2:VolumeSize": "20"}
           assert vol["Bool"] == {"ec2:Encrypted": "true"}

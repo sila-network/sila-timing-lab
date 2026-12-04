@@ -48,11 +48,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_cloud_init  # noqa: E402
 import vultr_provision  # noqa: E402  (health check and signed /status, shared)
 
-REGION = os.environ.get("SILA_AWS_REGION", "us-east-1")
-# Prices below and the IAM policy (docs/aws/permissions-policy.json,
-# aws:RequestedRegion) are for us-east-1 only.
-if REGION != "us-east-1":
-    raise SystemExit(f"region {REGION!r}: only us-east-1 is verified (prices, IAM policy)")
+REGION = os.environ.get("SILA_AWS_REGION", "eu-north-1")
+# Storage and IPv4 prices per verified region (AWS Price List API); the
+# instance price is always read live. The project's region is eu-north-1
+# (new AWS experience: resources only in the project's region); the IAM
+# policies in docs/aws/ name it in aws:RequestedRegion.
+REGION_PRICES = {
+    "eu-north-1": {"gp3": 0.0836, "ipv4": 0.005},   # 2026-12-04
+    "us-east-1": {"gp3": 0.08, "ipv4": 0.005},      # 2026-12-01
+}
+if REGION not in REGION_PRICES:
+    raise SystemExit(f"region {REGION!r}: only {', '.join(REGION_PRICES)} are verified (prices, IAM policy)")
 INSTANCE_TYPE = "c7g.metal"
 PROCESSOR = "AWS Graviton3 Processor"   # Price List attribute physicalProcessor
 VCPUS = 64
@@ -61,9 +67,9 @@ AMI_PARAM = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm
 CANONICAL = "099720109477"
 LABEL = "sila-s8-arm64-aws"
 ROOT_GB = 20
-GP3_USD_GB_MONTH = 0.08                 # us-east-1, AWS Price List 2026-12-01
-IPV4_USD_H = 0.005                      # in-use public IPv4, AWS Price List 2026-12-01
-MAX_PRICE_USD = 2.60                    # refuse if c7g.metal costs more than this per hour
+GP3_USD_GB_MONTH = REGION_PRICES[REGION]["gp3"]
+IPV4_USD_H = REGION_PRICES[REGION]["ipv4"]  # in-use public IPv4
+MAX_PRICE_USD = 2.60                    # refuse if c7g.metal costs more than this per hour (eu-north-1: $2.4755)
 BUDGET_USD = 10.0
 MAX_HOURS = 4.0
 DEFAULT_HOURS = 3.0
@@ -75,8 +81,14 @@ SCHEDULER_ROLE = os.environ.get("SILA_AWS_SCHEDULER_ROLE_ARN", "")
 TERMINATE_TARGET = "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances"
 
 
+# Optional named profile (e.g. one from `aws login --profile sila-s8`); an
+# explicit --profile takes precedence over AWS_ACCESS_KEY_ID in the environment.
+PROFILE = os.environ.get("SILA_AWS_PROFILE", "")
+
+
 def aws(*args, region=REGION):
-    p = subprocess.run(["aws", *args, "--region", region, "--output", "json"], capture_output=True, text=True)
+    prof = ["--profile", PROFILE] if PROFILE else []
+    p = subprocess.run(["aws", *args, *prof, "--region", region, "--output", "json"], capture_output=True, text=True)
     if p.returncode != 0:
         raise SystemExit(f"aws {args[0]} {args[1] if len(args) > 1 else ''}: {p.stderr.strip()[:400]}")
     return json.loads(p.stdout or "{}")
@@ -104,9 +116,10 @@ def zones():
 
 def price():
     """On-demand Linux price per hour from the AWS Price List API (only in us-east-1)."""
-    loc = aws("ssm", "get-parameter", "--name", f"/aws/service/global-infrastructure/regions/{REGION}/longName")["Parameter"]["Value"]
+    # regionCode, not the location name: the Price List says "EU (Stockholm)"
+    # where SSM says "Europe (Stockholm)".
     filt = [f"Type=TERM_MATCH,Field={k},Value={v}" for k, v in (
-        ("instanceType", INSTANCE_TYPE), ("location", loc), ("operatingSystem", "Linux"), ("tenancy", "Shared"),
+        ("instanceType", INSTANCE_TYPE), ("regionCode", REGION), ("operatingSystem", "Linux"), ("tenancy", "Shared"),
         ("preInstalledSw", "NA"), ("capacitystatus", "Used"))]
     items = aws("pricing", "get-products", "--service-code", "AmazonEC2", "--filters", *filt, region="us-east-1")["PriceList"]
     found = set()

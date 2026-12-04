@@ -127,13 +127,13 @@ def expect(name, got, want):
 ROLE = "arn:aws:iam::111122223333:role/sila-s8-aws-deadline"
 
 
-def run(st, *args, role=True):
+def run(st, *args, role=True, region="us-east-1"):
     json.dump(st, open(state_path, "w"))
     open(log_path, "w").close()
     p = subprocess.run([sys.executable, "-I", os.path.join(here, "aws_provision.py"), *args], capture_output=True, text=True,
                        env={**os.environ, "PATH": bindir + ":" + os.environ["PATH"], "FAKE_AWS_STATE": state_path,
                             "FAKE_AWS_LOG": log_path, "SILA_AWS_POLL_SECONDS": "0", "RUNNER_TEMP": tmp,
-                            "SILA_AWS_SCHEDULER_ROLE_ARN": ROLE if role else ""})
+                            "SILA_AWS_SCHEDULER_ROLE_ARN": ROLE if role else "", "SILA_AWS_REGION": region})
     calls = [json.loads(l) for l in open(log_path)]
     return p.returncode, p.stdout + p.stderr, calls, json.load(open(state_path))
 
@@ -154,8 +154,8 @@ OK = ["--approved", "c7g.metal@us-east-1@8", "--max-hours", "3"]
 rc, out, calls, st = run(base(), "quote")
 expect("quote: price, offering, quota shown; nothing created",
        (rc, "$2.32/h" in out, "us-east-1a" in out, "64 of 64" in out, created(calls)), (0, True, True, True, []))
-expect("quote: price read from the Price List API in us-east-1",
-       any(c[:2] == ["pricing", "get-products"] and "us-east-1" in c for c in calls), True)
+expect("quote: price read from the Price List API in us-east-1, filtered by regionCode",
+       any(c[:2] == ["pricing", "get-products"] and "us-east-1" in c and "Type=TERM_MATCH,Field=regionCode,Value=us-east-1" in c for c in calls), True)
 s = base(); s["quota"] = 5
 rc, out, calls, st = run(s, "quote")
 expect("quote: default quota 5 vCPUs -> says to request an increase", "request an increase" in out, True)
@@ -259,7 +259,18 @@ expect("delete: refuses an instance without the sila-s8 tag", (rc != 0, st.get("
 p = subprocess.run([sys.executable, "-I", os.path.join(here, "aws_provision.py"), "quote"], capture_output=True, text=True,
                    env={**os.environ, "PATH": bindir + ":" + os.environ["PATH"], "SILA_AWS_REGION": "eu-west-1",
                         "FAKE_AWS_STATE": state_path, "FAKE_AWS_LOG": log_path})
-expect("region other than us-east-1 refused before any AWS call", (p.returncode != 0, "only us-east-1" in p.stderr), (True, True))
+expect("unverified region refused before any AWS call", (p.returncode != 0, "are verified" in p.stderr), (True, True))
+# eu-north-1 (the project's region): official price $2.4755/h, gp3 $0.0836/GB-month.
+EU = dict(base(), zones=["eu-north-1a", "eu-north-1b", "eu-north-1c"], prices=[price_item(usd=2.4755)])
+rc, out, calls, st = run(EU, "quote", region="eu-north-1")
+expect("eu-north-1 quote: $2.4755/h, ~$2.4828/h total, 4 h worst case $9.93 (within $10)",
+       (rc, "$2.4755/h" in out, "$2.4828/h" in out, "$9.93" in out, created(calls)), (0, True, True, True, []))
+rc, out, calls, st = run(EU, *C, "--approved", "c7g.metal@eu-north-1@10", "--max-hours", "4", region="eu-north-1")
+expect("eu-north-1: 4 h with a $10 approval -> one instance", (rc, sum(c[:2] == ["ec2", "run-instances"] for c in calls)), (0, 1))
+rc, out, calls, st = run(EU, *C, "--approved", "c7g.metal@eu-north-1@9.9", "--max-hours", "4", region="eu-north-1")
+expect("eu-north-1: approval $9.90 below the 4 h worst case $9.93 -> refused", (rc != 0, created(calls)), (True, []))
+rc, out, calls, st = run(EU, *C, "--approved", "c7g.metal@us-east-1@10", "--max-hours", "3", region="eu-north-1")
+expect("eu-north-1: approval naming us-east-1 refused", (rc != 0, created(calls)), (True, []))
 rc, out, calls, st = run(base(), "delete", "not-an-id")
 expect("delete: malformed id refused", (rc != 0, any(c[:2] == ["ec2", "terminate-instances"] for c in calls)), (True, False))
 

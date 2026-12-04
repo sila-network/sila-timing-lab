@@ -35,7 +35,7 @@
         "StringEquals": {
           "ec2:InstanceType": "c7g.metal",
           "aws:RequestTag/sila-s8": "true",
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -47,7 +47,7 @@
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/sila-s8": "true",
-          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestedRegion": "eu-north-1",
           "ec2:VolumeType": "gp3"
         },
         "NumericLessThanEquals": {
@@ -70,7 +70,7 @@
       "Condition": {
         "StringEquals": {
           "ec2:Owner": "099720109477",
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -85,7 +85,7 @@
       ],
       "Condition": {
         "StringEquals": {
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -104,7 +104,7 @@
             "RunInstances",
             "CreateSecurityGroup"
           ],
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -115,7 +115,7 @@
       "Resource": "arn:aws:ec2:*:*:vpc/*",
       "Condition": {
         "StringEquals": {
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -127,7 +127,7 @@
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/sila-s8": "true",
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -139,7 +139,7 @@
       "Condition": {
         "StringEquals": {
           "ec2:ResourceTag/sila-s8": "true",
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -151,7 +151,7 @@
       "Condition": {
         "StringEquals": {
           "ec2:ResourceTag/sila-s8": "true",
-          "aws:RequestedRegion": "us-east-1"
+          "aws:RequestedRegion": "eu-north-1"
         }
       }
     },
@@ -162,7 +162,7 @@
         "scheduler:CreateSchedule",
         "scheduler:GetSchedule"
       ],
-      "Resource": "arn:aws:scheduler:us-east-1:*:schedule/default/sila-s8-*"
+      "Resource": "arn:aws:scheduler:eu-north-1:*:schedule/default/sila-s8-*"
     },
     {
       "Sid": "PassOnlyTheDeadlineRoleToScheduler",

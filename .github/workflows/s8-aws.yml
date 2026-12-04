@@ -55,7 +55,7 @@ jobs:
       run:
         shell: bash
     env:
-      SILA_AWS_REGION: ${{ vars.SILA_AWS_REGION || 'us-east-1' }}
+      SILA_AWS_REGION: ${{ vars.SILA_AWS_REGION || 'eu-north-1' }}
       SILA_AWS_SCHEDULER_ROLE_ARN: ${{ vars.SILA_AWS_SCHEDULER_ROLE_ARN }}
     steps:
       - uses: actions/checkout@v4
