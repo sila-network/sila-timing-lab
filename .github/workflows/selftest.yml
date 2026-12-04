@@ -156,7 +156,7 @@ jobs:
           python3 -m py_compile autonomous/reaper.py
           python3 -I autonomous/test_reaper.py
           grep -q 'cron: "7-59/10 \* \* \* \*"' .github/workflows/s8-reaper.yml
-          grep -q 'SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}' .github/workflows/s8-reaper.yml
+          grep -qE 'SCW_PROJECT_ID: \$\{\{ vars\.SCW_PROJECT_ID \}\}' .github/workflows/s8-reaper.yml  # escaped: see the AWS step
           grep -q -- '--max-age-min 300' .github/workflows/s8-reaper.yml
           echo "reaper ok"
           python3 -m py_compile autonomous/vultr_reaper.py autonomous/vultr_provision.py
@@ -194,7 +194,8 @@ jobs:
           grep -q "github.ref == 'refs/heads/main'" $w
           grep -q 'environment: sila-s8-aws' $w
           grep -q 'id-token: write' $w
-          grep -q 'SILA_AWS_SCHEDULER_ROLE_ARN: ${{ vars.SILA_AWS_SCHEDULER_ROLE_ARN }}' $w
+          # Escaped: a literal Actions expression here would be evaluated by GitHub before the shell runs.
+          grep -qE 'SILA_AWS_SCHEDULER_ROLE_ARN: \$\{\{ vars\.SILA_AWS_SCHEDULER_ROLE_ARN \}\}' $w
           if grep -nE '^\s+(push|pull_request|pull_request_target|schedule|workflow_run):' $w; then echo "::error::automatic trigger"; exit 1; fi
           if grep -n 'secrets\.' $w; then echo "::error::the AWS workflow must not use stored secrets"; exit 1; fi
           python3 - <<'PY'
