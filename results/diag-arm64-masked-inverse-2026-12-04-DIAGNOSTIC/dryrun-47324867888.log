@@ -1,0 +1,157 @@
+﻿2026-12-04T11:24:04.0853335Z Current runner version: '2.338.2'
+Hosted Compute Agent
+Version: 20261111.635
+Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+Build Date: 2026-11-11T01:49:01Z
+Worker ID: {a95d9d26-0036-4510-b89b-cbe44d7d53e0}
+Region: centralus
+Cloud: Azure
+Ubuntu
+24.04.5
+LTS
+Image: ubuntu-24.04-arm
+Version: 20261129.199.1
+Included Software: https://github.com/actions/runner-images/blob/ubuntu24-arm64/20261129.199/images/ubuntu/Ubuntu2404-Arm64-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24-arm64%2F20261129.199
+Contents: read
+Metadata: read
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Complete job name: arm64-linux-dryrun
+with:
+  repository: sila-network/sila-timing-lab
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-depth: 1
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+Syncing repository: sila-network/sila-timing-lab
+Working directory is '/home/runner/work/sila-timing-lab/sila-timing-lab'
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/6d5a323b-3a1a-4bb8-91a3-ae63b7537b4c' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/sila-timing-lab/sila-timing-lab
+Deleting the contents of '/home/runner/work/sila-timing-lab/sila-timing-lab'
+[command]/usr/bin/git init /home/runner/work/sila-timing-lab/sila-timing-lab
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /home/runner/work/sila-timing-lab/sila-timing-lab/.git/
+[command]/usr/bin/git remote add origin https://github.com/sila-network/sila-timing-lab
+[command]/usr/bin/git config --local gc.auto 0
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+[command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+[command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +ef3d6dff4cbff462b39abad79ded529f95872488:refs/remotes/origin/dev/s8-aws-fallback
+From https://github.com/sila-network/sila-timing-lab
+ * [new ref]         ef3d6dff4cbff462b39abad79ded529f95872488 -> origin/dev/s8-aws-fallback
+[command]/usr/bin/git sparse-checkout disable
+[command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+[command]/usr/bin/git checkout --progress --force -B dev/s8-aws-fallback refs/remotes/origin/dev/s8-aws-fallback
+Switched to a new branch 'dev/s8-aws-fallback'
+branch 'dev/s8-aws-fallback' set up to track 'origin/dev/s8-aws-fallback'.
+[command]/usr/bin/git log -1 --format=%H
+ef3d6dff4cbff462b39abad79ded529f95872488
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+env:
+  SILA_REPO: https://github.com/sila-network/sila-core-primitives.git
+  SILA_SHA: d12685360fc59afff0fa683d9429e0c9db889e14
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+machine label: arm64-baremetal
+virtualization (systemd-detect-virt): microsoft
+cpu: ARM Neoverse-N2
+dit flag: no
+arm64 frequency: not controlled (GitHub-hosted dry run)
+preflight: ok
+== DIT proof
+go version go1.25.14 linux/arm64
+FEAT_DIT (sysctl): unknown
+dit flag (/proc/cpuinfo): no
+-- 1. Go's DIT tests on this CPU
+=== RUN   TestWithDataIndependentTiming
+    dit_test.go:15: CPU does not support DIT
+--- SKIP: TestWithDataIndependentTiming (0.00s)
+=== RUN   TestDITPanic
+    dit_test.go:43: CPU does not support DIT
+--- SKIP: TestDITPanic (0.00s)
+PASS
+ok  	crypto/subtle	0.002s
+go test exit status: 0
+-- 2. secret work inside withDIT at d12685360fc59afff0fa683d9429e0c9db889e14
+/home/runner/work/_temp/sila/secp256k1/dit_go124.go:16:func withDIT(f func()) { subtle.WithDataIndependentTiming(f) }
+/home/runner/work/_temp/sila/secp256k1/ecdsa.go:237:	withDIT(func() { sig = signSecret(priv, digest, extra) })
+/home/runner/work/_temp/sila/secp256k1/privatekey.go:146:	withDIT(func() {
+DIT proof FAILED: TestWithDataIndependentTiming did not pass
+DIT proof FAILED: TestDITPanic did not pass
+DIT proof FAILED: a DIT test was skipped (no FEAT_DIT)
+== code
+commit: d12685360fc59afff0fa683d9429e0c9db889e14
+working tree: clean
+== machine
+Fri Dec  4 11:24:13 UTC 2026
+Linux runnervm8zzg9 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+go version go1.25.14 linux/arm64
+CPU part	: 0xd49
+FEAT_DIT: no
+isolated CPUs: 
+not root: frequency scaling left as is (the result may not count)
+== measurement: 3000 samples x 1 runs, production paths only
+    timing_test.go:447: masked inverse         [production] pooled t [1.16]; control t [1.33]; own-crop t [-6.70]; own-crop ctl [1.33] (bound 4.5, 1 runs)
+    timing_test.go:464: masked inverse         verdict: FAIL (secret-dependent timing difference)
+    timing_test.go:466: masked inverse: consistent timing difference between secret classes: own-crop t [-6.70], pooled t [1.16] (control [1.33])
+    timing_test.go:447: masked k·G             [production] pooled t [-0.46]; control t [1.03]; own-crop t [-0.08]; own-crop ctl [1.34] (bound 4.5, 1 runs)
+    timing_test.go:464: masked k·G             verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+    timing_test.go:447: Sign                   [production] pooled t [-1.59]; control t [0.23]; own-crop t [-1.63]; own-crop ctl [0.98] (bound 4.5, 1 runs)
+    timing_test.go:464: Sign                   verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+    timing_test.go:447: PublicKey              [production] pooled t [-0.20]; control t [-1.25]; own-crop t [-0.20]; own-crop ctl [-0.58] (bound 4.5, 1 runs)
+    timing_test.go:464: PublicKey              verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+--- FAIL: TestConstantTimeStatistical (1.44s)
+FAIL
+FAIL	github.com/sila-network/sila-core-primitives/secp256k1	1.439s
+FAIL
+##[error]Process completed with exit code 1.
+Post job cleanup.
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/2500f094-a6a2-46bb-9790-15825857b676' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/sila-timing-lab/sila-timing-lab
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Cleaning up orphan processes
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

@@ -1,0 +1,187 @@
+﻿2026-12-04T11:16:14.6695157Z Current runner version: '2.338.2'
+Hosted Compute Agent
+Version: 20261111.635
+Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+Build Date: 2026-11-11T01:49:01Z
+Worker ID: {86e84f88-cde7-4d21-9159-2111a34151e2}
+Region: northcentralus
+Cloud: Azure
+Ubuntu
+24.04.5
+LTS
+Image: ubuntu-24.04-arm
+Version: 20261129.199.1
+Included Software: https://github.com/actions/runner-images/blob/ubuntu24-arm64/20261129.199/images/ubuntu/Ubuntu2404-Arm64-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24-arm64%2F20261129.199
+Contents: read
+Metadata: read
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+Complete job name: diag
+with:
+  repository: sila-network/sila-timing-lab
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-depth: 1
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+Syncing repository: sila-network/sila-timing-lab
+Working directory is '/home/runner/work/sila-timing-lab/sila-timing-lab'
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/7fb6f886-3d10-4686-98af-9a79bee479e9' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/sila-timing-lab/sila-timing-lab
+Deleting the contents of '/home/runner/work/sila-timing-lab/sila-timing-lab'
+[command]/usr/bin/git init /home/runner/work/sila-timing-lab/sila-timing-lab
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /home/runner/work/sila-timing-lab/sila-timing-lab/.git/
+[command]/usr/bin/git remote add origin https://github.com/sila-network/sila-timing-lab
+[command]/usr/bin/git config --local gc.auto 0
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+[command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+[command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +0efe8cfe02ee7bb555a4f18c7f6c751ea2e9a8ce:refs/remotes/origin/diag/arm64-masked-inverse
+From https://github.com/sila-network/sila-timing-lab
+ * [new ref]         0efe8cfe02ee7bb555a4f18c7f6c751ea2e9a8ce -> origin/diag/arm64-masked-inverse
+[command]/usr/bin/git sparse-checkout disable
+[command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+[command]/usr/bin/git checkout --progress --force -B diag/arm64-masked-inverse refs/remotes/origin/diag/arm64-masked-inverse
+Switched to a new branch 'diag/arm64-masked-inverse'
+branch 'diag/arm64-masked-inverse' set up to track 'origin/diag/arm64-masked-inverse'.
+[command]/usr/bin/git log -1 --format=%H
+0efe8cfe02ee7bb555a4f18c7f6c751ea2e9a8ce
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+Linux runnervm8zzg9 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+CPU(s):                                  4
+Model name:                              Neoverse-N2
+virt: microsoft
+dit flag: no
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+trial 1:     timing_test.go:447: masked inverse         [production] pooled t [-0.77]; control t [-1.23]; own-crop t [-0.77]; own-crop ctl [-1.23] (bound 4.5, 1 runs)
+trial 1:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 2:     timing_test.go:447: masked inverse         [production] pooled t [-1.31]; control t [-1.20]; own-crop t [-1.31]; own-crop ctl [-3.91] (bound 4.5, 1 runs)
+trial 2:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 3:     timing_test.go:447: masked inverse         [production] pooled t [-0.00]; control t [-0.05]; own-crop t [-1.34]; own-crop ctl [-0.05] (bound 4.5, 1 runs)
+trial 3:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 4:     timing_test.go:447: masked inverse         [production] pooled t [0.00]; control t [0.15]; own-crop t [0.00]; own-crop ctl [0.15] (bound 4.5, 1 runs)
+trial 4:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 5:     timing_test.go:447: masked inverse         [production] pooled t [-0.95]; control t [-0.73]; own-crop t [-2.47]; own-crop ctl [-0.73] (bound 4.5, 1 runs)
+trial 5:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 6:     timing_test.go:447: masked inverse         [production] pooled t [1.49]; control t [-1.52]; own-crop t [1.49]; own-crop ctl [-5.67] (bound 4.5, 1 runs)
+trial 6:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 7:     timing_test.go:447: masked inverse         [production] pooled t [-0.23]; control t [1.77]; own-crop t [1.88]; own-crop ctl [4.60] (bound 4.5, 1 runs)
+trial 7:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 8:     timing_test.go:447: masked inverse         [production] pooled t [-0.32]; control t [-0.97]; own-crop t [-0.29]; own-crop ctl [-0.97] (bound 4.5, 1 runs)
+trial 8:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 9:     timing_test.go:447: masked inverse         [production] pooled t [-1.54]; control t [-1.09]; own-crop t [-1.96]; own-crop ctl [-1.09] (bound 4.5, 1 runs)
+trial 9:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 10:     timing_test.go:447: masked inverse         [production] pooled t [0.77]; control t [-1.29]; own-crop t [0.77]; own-crop ctl [-1.29] (bound 4.5, 1 runs)
+trial 10:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 11:     timing_test.go:447: masked inverse         [production] pooled t [-0.27]; control t [1.34]; own-crop t [-0.93]; own-crop ctl [-1.81] (bound 4.5, 1 runs)
+trial 11:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 12:     timing_test.go:447: masked inverse         [production] pooled t [-1.06]; control t [0.93]; own-crop t [-2.56]; own-crop ctl [3.11] (bound 4.5, 1 runs)
+trial 12:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 13:     timing_test.go:447: masked inverse         [production] pooled t [-0.48]; control t [-1.71]; own-crop t [-0.43]; own-crop ctl [-1.71] (bound 4.5, 1 runs)
+trial 13:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 14:     timing_test.go:447: masked inverse         [production] pooled t [-1.40]; control t [0.16]; own-crop t [-1.40]; own-crop ctl [0.16] (bound 4.5, 1 runs)
+trial 14:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 15:     timing_test.go:447: masked inverse         [production] pooled t [-0.25]; control t [-1.05]; own-crop t [-0.25]; own-crop ctl [-1.38] (bound 4.5, 1 runs)
+trial 15:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 16:     timing_test.go:447: masked inverse         [production] pooled t [0.31]; control t [0.48]; own-crop t [0.31]; own-crop ctl [0.48] (bound 4.5, 1 runs)
+trial 16:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 17:     timing_test.go:447: masked inverse         [production] pooled t [0.05]; control t [-1.96]; own-crop t [0.05]; own-crop ctl [-1.96] (bound 4.5, 1 runs)
+trial 17:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 18:     timing_test.go:447: masked inverse         [production] pooled t [-1.30]; control t [-1.62]; own-crop t [2.27]; own-crop ctl [-1.62] (bound 4.5, 1 runs)
+trial 18:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 19:     timing_test.go:447: masked inverse         [production] pooled t [0.64]; control t [-1.06]; own-crop t [-2.40]; own-crop ctl [-1.06] (bound 4.5, 1 runs)
+trial 19:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 20:     timing_test.go:447: masked inverse         [production] pooled t [-1.32]; control t [-0.60]; own-crop t [-2.57]; own-crop ctl [-0.60] (bound 4.5, 1 runs)
+trial 20:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 21:     timing_test.go:447: masked inverse         [production] pooled t [-1.61]; control t [0.30]; own-crop t [-1.61]; own-crop ctl [3.11] (bound 4.5, 1 runs)
+trial 21:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 22:     timing_test.go:447: masked inverse         [production] pooled t [0.93]; control t [-1.11]; own-crop t [0.93]; own-crop ctl [4.18] (bound 4.5, 1 runs)
+trial 22:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 23:     timing_test.go:447: masked inverse         [production] pooled t [0.01]; control t [0.11]; own-crop t [1.29]; own-crop ctl [-4.60] (bound 4.5, 1 runs)
+trial 23:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 24:     timing_test.go:447: masked inverse         [production] pooled t [1.16]; control t [1.53]; own-crop t [-0.67]; own-crop ctl [1.53] (bound 4.5, 1 runs)
+trial 24:     timing_test.go:464: masked inverse         verdict: TRIAL (below the required 1,000,000 samples x 10 runs; does not count)
+trial 25:     timing_test.go:447: masked inverse         [production] pooled t [-0.84]; control t [0.35]; own-crop t [-7.54]; own-crop ctl [0.35] (bound 4.5, 1 runs)
+trial 25:     timing_test.go:464: masked inverse         verdict: FAIL (secret-dependent timing difference)
+##[error]Process completed with exit code 1.
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+trials: 25; verdicts: {'TRIAL': 24, 'FAIL': 1}
+own-crop |t|>4.5: 1 (positive 0, negative 1); max |own| 7.54
+pooled |t|>4.5: 0; max |pooled| 1.61; mean own -0.78, mean pooled -0.33
+grep: /home/runner/work/_temp/full.txt: No such file or directory
+with:
+  name: diag-arm64-masked-inverse
+  path: /home/runner/work/_temp/machine.txt
+/home/runner/work/_temp/trials.txt
+/home/runner/work/_temp/full.txt
+
+  if-no-files-found: warn
+  compression-level: 6
+  overwrite: false
+  include-hidden-files: false
+(node:4081) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Multiple search paths detected. Calculating the least common ancestor of all paths
+The least common ancestor is /home/runner/work/_temp. This will be the root directory of the artifact
+With the provided path, there will be 2 files uploaded
+Artifact name is valid!
+Root directory input is valid!
+Beginning upload of artifact content to blob storage
+(node:4081) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+Uploaded bytes 1179
+Finished uploading artifact content to blob storage!
+SHA256 digest of uploaded artifact zip is 07218d4455ea32e01bcf4c04a98a4413d4b3e46d555085decd59f0862db49d94
+Finalizing artifact upload
+Artifact diag-arm64-masked-inverse.zip successfully finalized. Artifact ID 15835161801
+Artifact diag-arm64-masked-inverse has been successfully uploaded! Final size is 1179 bytes. Artifact ID is 15835161801
+Artifact download URL: https://github.com/sila-network/sila-timing-lab/actions/runs/47323667239/artifacts/15835161801
+Post job cleanup.
+[command]/usr/bin/git version
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/a7ed76a0-a18b-4bde-a52f-0155f22401d6' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]/usr/bin/git config --global --add safe.directory /home/runner/work/sila-timing-lab/sila-timing-lab
+[command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+[command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+Cleaning up orphan processes
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
